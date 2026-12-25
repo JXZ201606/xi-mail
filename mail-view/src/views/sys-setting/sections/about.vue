@@ -3,16 +3,15 @@
     <div class="settings-card about">
       <div class="card-title">{{ $t('about') }}</div>
       <div class="card-content">
-        <div class="concerning-item">
+        <div class="concerning-item version-row">
           <span>{{ $t('version') }} :</span>
-          <el-badge is-dot :hidden="!hasUpdate">
-            <el-button @click="jump('https://github.com/PastKing/xi-mail/releases')">
-              {{ currentVersion }}
-              <template #icon>
-                <Icon icon="mingcute:git-branch-line" style="font-size: 20px" color="#1890FF"/>
-              </template>
-            </el-button>
-          </el-badge>
+          <el-button @click="jump('https://github.com/PastKing/xi-mail/releases/latest')">
+            {{ currentVersion }}
+            <template #icon>
+              <Icon icon="mingcute:git-branch-line" style="font-size: 20px" color="#1890FF"/>
+            </template>
+          </el-button>
+          <ReleaseHint />
         </div>
         <div class="concerning-item">
           <span>{{ $t('community') }} : </span>
@@ -38,7 +37,7 @@
               <span class="donate-chain" :class="wallet.chain.toLowerCase()">{{ wallet.chain }}</span>
               <code class="donate-addr" @click="copyAddr(wallet.address)">{{ wallet.address }}</code>
               <el-tooltip :content="$t('copy')">
-                <el-button circle size="small" plain @click="copyAddr(wallet.address)">
+                <el-button circle plain @click="copyAddr(wallet.address)">
                   <Icon icon="mingcute:copy-2-line" width="13" height="13"/>
                 </el-button>
               </el-tooltip>
@@ -51,10 +50,10 @@
 </template>
 
 <script setup>
-import {defineOptions, ref} from "vue";
+import {defineOptions} from "vue";
 import {Icon} from "@iconify/vue";
 import {useI18n} from "vue-i18n";
-import axios from "axios";
+import ReleaseHint from '../components/ReleaseHint.vue';
 import {SYS_SETTING_VERSION} from "../use-sys-setting.js";
 
 defineOptions({
@@ -63,27 +62,11 @@ defineOptions({
 
 const {t} = useI18n()
 const currentVersion = SYS_SETTING_VERSION
-const hasUpdate = ref(false)
 
 const wallets = [
   {chain: 'BEP20', address: '0x555390f5c07cf76cc344f42612196e8669e3586b'},
   {chain: 'TRC20', address: 'TVqK4thJCsaaWvp1Dah9F5CFZ1iqw75f4G'},
 ]
-
-let retryCount = 0
-
-function checkUpdate() {
-  if (retryCount > 5) return
-  axios.get('https://api.github.com/repos/PastKing/xi-mail/releases/latest').then(({data}) => {
-    hasUpdate.value = data.name !== currentVersion
-  }).catch(e => {
-    retryCount++
-    setTimeout(checkUpdate, 2000)
-    console.error('检查更新失败：', e)
-  })
-}
-
-checkUpdate()
 
 function jump(href) {
   const doc = document.createElement('a')
@@ -135,6 +118,15 @@ function copyAddr(addr) {
   }
 }
 
+.concerning-item.version-row {
+  align-items: center;
+  flex-wrap: wrap;
+
+  > span:first-child {
+    padding-top: 0;
+  }
+}
+
 .donate-box {
   display: flex;
   flex-direction: column;
@@ -172,7 +164,7 @@ function copyAddr(addr) {
     flex: 1;
     min-width: 0;
     font-family: 'Courier New', monospace;
-    font-size: 11.5px;
+    font-size: 14px;
     color: var(--el-text-color-regular);
     word-break: break-all;
     cursor: pointer;

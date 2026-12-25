@@ -29,6 +29,7 @@ async function verifyAdminToken(c) {
  * Header: x-admin-auth: <token>
  */
 app.get('/admin/mails', async (c) => {
+	c.header('Cache-Control', 'no-store');
 	await verifyAdminToken(c);
 
 	let { limit = '20', offset = '0', address } = c.req.query();
@@ -41,8 +42,7 @@ app.get('/admin/mails', async (c) => {
 
 	const db = orm(c);
 
-	const [rows, countRow] = await Promise.all([
-		db.select({
+	const rows = await db.select({
 			emailId:   email.emailId,
 			messageId: email.messageId,
 			sendEmail: email.sendEmail,
@@ -62,16 +62,15 @@ app.get('/admin/mails', async (c) => {
 		))
 		.orderBy(desc(email.emailId))
 		.limit(limit)
-		.offset(offset),
+		.offset(offset);
 
-		db.select({ total: count() })
+	const countRow = await db.select({ total: count() })
 		.from(email)
 		.where(and(
 			eq(email.toEmail, address),
 			eq(email.isDel, isDel.NORMAL),
 		))
-		.get(),
-	]);
+		.get();
 
 	return c.json({
 		results: rows,

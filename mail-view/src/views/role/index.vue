@@ -1,17 +1,18 @@
 <template>
   <div class="perm-box">
-    <div class="header-actions">
-      <Icon class="icon" icon="mingcute:add-line" width="18" height="18" @click="openAddRole"/>
-      <Icon class="icon" icon="mingcute:refresh-2-line" width="18" height="18" @click="refresh"/>
+    <div class="header-actions page-action-strip">
+      <el-tooltip v-if="hasPerm('role:add')" :content="$t('addItem')" placement="bottom" :trigger-keys="[]"><button type="button" class="xi-icon-button" :aria-label="$t('addItem')" @click="openAddRole"><Icon icon="mingcute:add-line" width="18" height="18" /></button></el-tooltip>
+      <el-tooltip :content="$t('refresh')" placement="bottom" :trigger-keys="[]"><button type="button" class="xi-icon-button" :aria-label="$t('refresh')" @click="refresh"><Icon icon="mingcute:refresh-2-line" width="18" height="18" /></button></el-tooltip>
     </div>
-    <el-scrollbar class="perm-scrollbar">
+    <el-scrollbar class="perm-scrollbar" @scroll="closeRoleMenu">
       <div class="loading" :class="tableLoading ? 'loading-show' : 'loading-hide'"
            :style="first ? 'background: transparent' : ''">
         <loading/>
       </div>
 
       <!-- 桌面端：表格 -->
-      <el-table v-if="!isMobile" :data="roles" style="height: 100%;" :empty-text="''">
+      <el-table v-if="!isMobile" :data="roles" style="height: 100%;" :empty-text="''"
+                @cell-contextmenu="onRoleContext" :row-class-name="roleRowClass">
         <el-table-column width="10"/>
         <el-table-column :label="$t('role')" prop="name" min-width="200">
           <template #default="props">
@@ -28,16 +29,12 @@
             <div class="description"><span>{{ props.row.description }}</span></div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('tabSetting')" width="90">
+        <el-table-column v-if="canManageRoles" :label="$t('tabSetting')" width="90">
           <template #default="props">
-            <el-dropdown trigger="click">
+            <el-dropdown trigger="click" placement="bottom-end" :popper-options="rightEdgePopper">
               <el-button size="small" type="primary">{{ $t('action') }}</el-button>
               <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item @click="openRoleSet(props.row)">{{ $t('change') }}</el-dropdown-item>
-                  <el-dropdown-item @click="setDef(props.row)">{{ $t('default') }}</el-dropdown-item>
-                  <el-dropdown-item @click="delRole(props.row)">{{ $t('delete') }}</el-dropdown-item>
-                </el-dropdown-menu>
+                <RoleMenu :role="props.row" v-on="roleActions" />
               </template>
             </el-dropdown>
           </template>
@@ -46,7 +43,8 @@
 
       <!-- 移动端：卡片列表 -->
       <div v-else class="role-card-list">
-        <div v-for="row in roles" :key="row.roleId" class="role-card">
+        <div v-for="row in roles" :key="row.roleId" class="role-card"
+             :class="roleRowClass({row})" @contextmenu="openRoleMenu(row, $event)">
           <div class="role-card-main">
             <div class="role-card-name">
               <span>{{ row.name }}</span>
@@ -60,15 +58,11 @@
               <span v-if="row.description" class="meta-item meta-desc">{{ row.description }}</span>
             </div>
           </div>
-          <div class="role-card-actions">
-            <el-dropdown trigger="click">
+          <div v-if="canManageRoles" class="role-card-actions">
+            <el-dropdown trigger="click" placement="bottom-end" :popper-options="rightEdgePopper">
               <el-button size="small" type="primary">{{ $t('action') }}</el-button>
               <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item @click="openRoleSet(row)">{{ $t('change') }}</el-dropdown-item>
-                  <el-dropdown-item @click="setDef(row)">{{ $t('default') }}</el-dropdown-item>
-                  <el-dropdown-item @click="delRole(row)">{{ $t('delete') }}</el-dropdown-item>
-                </el-dropdown-menu>
+                <RoleMenu :role="row" v-on="roleActions" />
               </template>
             </el-dropdown>
           </div>
@@ -76,11 +70,21 @@
         <div v-if="!tableLoading && roles.length === 0" class="role-empty">{{ $t('noMessagesFound') }}</div>
       </div>
     </el-scrollbar>
+    <el-dropdown v-if="canManageRoles" ref="contextMenu" virtual-triggering :virtual-ref="menuAnchor"
+                 trigger="contextmenu" placement="bottom-start" :show-arrow="false"
+                 :popper-options="contextMenuOptions"
+                 @visible-change="menuVisible = $event">
+      <template #dropdown>
+        <RoleMenu v-if="menuRole" :role="menuRole" contextual v-on="roleActions" />
+      </template>
+    </el-dropdown>
     <el-dialog top="5vh" class="dialog" v-model="roleFormShow" @closed="resetForm" :width="dialogWidth">
       <template #header>
         <span style="font-size: 18px">{{ dialogType.title }}</span>
         <el-popover
-            width="340"
+            width="min(340px, calc(100vw - 20px))"
+            :popper-options="rightEdgePopper"
+            :popper-style="{ maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto' }"
             :title="t('featDesc')"
             placement="bottom"
         >
@@ -102,17 +106,26 @@
                   :placeholder="$t('description')" autocomplete="off"/>
         <el-input-tag class="dialog-input" tag-type="warning" v-model="form.banEmail"
                       @add-tag="banEmailAddTag" type="text" :placeholder="$t('emailInterception')" autocomplete="off"/>
-        <el-select
-            class="dialog-input"
+        <div class="role-domain-policy dialog-input">
+          <div class="role-domain-heading"><span>{{ $t('availableDomains') }}</span>
+            <el-select v-model="form.availDomainMode" :aria-label="$t('roleDomainMode')">
+              <el-option :label="$t('roleDomainWhitelist')" value="whitelist" />
+              <el-option :label="$t('roleDomainBlacklist')" value="blacklist" />
+            </el-select>
+          </div>
+          <p>{{ $t(form.availDomainMode === 'blacklist' ? 'roleDomainBlacklistHint' : 'roleDomainWhitelistHint') }}</p>
+          <el-select
             v-model="form.availDomain"
+            :aria-label="$t('availableDomains')"
             multiple
             filterable
-            allow-create
             default-first-option
+            collapse-tags
+            collapse-tags-tooltip
+            :max-collapse-tags="3"
             :reserve-keyword="false"
-            tag-type="success"
-            :placeholder="$t('availableDomains')"
-            @change="availDomainChange"
+            :tag-type="form.availDomainMode === 'blacklist' ? 'warning' : 'success'"
+            :placeholder="$t(form.availDomainMode === 'blacklist' ? 'roleDomainExcluded' : 'roleDomainAllowed')"
         >
           <el-option
               v-for="item in domainOptions"
@@ -121,6 +134,7 @@
               :value="item.value"
           />
         </el-select>
+        </div>
         <div class="dialog-input labeled-input">
           <span class="input-label">{{ $t('order') }}</span>
           <el-input-number :min="0" :max="9999" v-model.number="form.sort"
@@ -185,6 +199,9 @@ import {Icon} from "@iconify/vue";
 import {defineOptions, nextTick, reactive, ref, computed} from "vue";
 import {roleAdd, roleDelete, rolePermTree, roleRoleList, roleSet, roleSetDef} from "@/request/role.js";
 import loading from '@/components/loading/index.vue';
+import RoleMenu from './RoleMenu.vue';
+import { rightEdgePopper } from '@/config/toolbar-popper.js';
+import {hasPerm} from '@/perm/perm.js';
 import {useRoleStore} from "@/store/role.js";
 import {useUserStore} from "@/store/user.js";
 import {useSettingStore} from "@/store/setting.js";
@@ -195,13 +212,50 @@ defineOptions({
   name: 'role'
 })
 
-const {domainList} = useSettingStore();
+const settingStore = useSettingStore();
 const {t, locale} = useI18n();
 const userStore = useUserStore();
 const roleStore = useRoleStore();
 const roleFormShow = ref(false)
 const treeList = reactive([])
 const roles = ref([])
+const canManageRoles = computed(() => hasPerm('role:set') || hasPerm('role:delete'))
+const roleActions = { edit: openRoleSet, setDefault: setDef, remove: delRole }
+const contextMenu = ref(null)
+const menuRole = ref(null)
+const menuVisible = ref(false)
+const menuPosition = ref(new DOMRect())
+const menuAnchor = { getBoundingClientRect: () => menuPosition.value }
+const contextMenuOptions = {
+  strategy: 'fixed',
+  modifiers: [
+    {name: 'offset', options: {offset: [0, 0]}},
+    {name: 'preventOverflow', options: {padding: 8, altAxis: true}},
+    {name: 'flip', options: {padding: 8, fallbackPlacements: ['bottom-end', 'top-start', 'top-end']}},
+  ],
+}
+
+function roleRowClass({row}) {
+  return menuVisible.value && row.roleId === menuRole.value?.roleId ? 'role-menu-active' : ''
+}
+
+function onRoleContext(row, column, cell, event) {
+  openRoleMenu(row, event)
+}
+
+async function openRoleMenu(role, event) {
+  if (!canManageRoles.value) return
+  event.preventDefault()
+  menuRole.value = role
+  menuPosition.value = new DOMRect(event.clientX, event.clientY)
+  await nextTick()
+  contextMenu.value?.handleOpen()
+}
+
+function closeRoleMenu() {
+  contextMenu.value?.handleClose()
+}
+
 const tree = ref({})
 const permLoading = ref(false)
 const tableLoading = ref(false)
@@ -225,10 +279,14 @@ const form = reactive({
   sort: 0,
   level: 100,
   isDefault: 0,
-  availDomain: []
+  availDomain: [],
+  availDomainMode: 'whitelist',
 })
 
-let domainOptions = []
+const domainOptions = computed(() => [...new Set([
+  ...(settingStore.domainList || []).map(domain => domain.replace(/^@/, '')),
+  ...form.availDomain,
+])].map(domain => ({label:domain, value:domain})))
 
 const expand = ref(false)
 
@@ -239,21 +297,6 @@ refresh()
 rolePermTree().then(tree => {
   treeList.push(...tree)
 })
-
-domainOptions = domainList.map(domain => {
-  const cleanDomain = domain.replace(/^@/, '');
-  return {label: cleanDomain, value: cleanDomain};
-});
-
-
-function availDomainChange() {
-  const index = form.availDomain.findIndex(domain => {
-    return !domainOptions.map(option => option.value).includes(domain)
-  })
-  if (index > -1) {
-    form.availDomain.splice(index, 1)
-  }
-}
 
 function banEmailAddTag(val) {
   const emails = Array.from(new Set(
@@ -279,6 +322,7 @@ function roleFormClick() {
 }
 
 function setDef(role) {
+  if (role.isDefault || !hasPerm('role:set')) return
   roleSetDef(role.roleId).then(() => {
     ElMessage({
       message: t('saveSuccessMsg'),
@@ -289,23 +333,23 @@ function setDef(role) {
   })
 }
 
-function delRole(role) {
-  ElMessageBox.confirm(t('delConfirm', {msg: role.name}), {
-    confirmButtonText: t('confirm'),
-    cancelButtonText: t('confirm'),
-    type: 'warning'
-  }).then(() => {
-    roleDelete(role.roleId).then(() => {
-      ElMessage({
-        message: t('copySuccessMsg'),
-        type: "success",
-        plain: true
-      })
-      getRoleList()
-      userStore.refreshUserList()
-      roleStore.refreshSelect()
+async function delRole(role) {
+  if (role.isDefault || !hasPerm('role:delete')) return
+  try {
+    await ElMessageBox.confirm(t('roleDeleteConfirm', {name: role.name}), {
+      confirmButtonText: t('confirm'),
+      cancelButtonText: t('cancel'),
+      type: 'warning'
     })
-  });
+  } catch (action) {
+    if (action === 'cancel' || action === 'close') return
+    throw action
+  }
+  await roleDelete(role.roleId)
+  ElMessage({message: t('delSuccessMsg'), type: 'success', plain: true})
+  getRoleList()
+  userStore.refreshUserList()
+  roleStore.refreshSelect()
 }
 
 function expandChange(e) {
@@ -370,6 +414,7 @@ function resetForm() {
   form.accountCount = 0
   form.banEmail = []
   form.availDomain = []
+  form.availDomainMode = 'whitelist'
   tree.value.setCheckedKeys([])
 }
 
@@ -385,8 +430,9 @@ function openRoleSet(role) {
   form.sendType = role.sendType
   form.sendCount = role.sendCount
   form.accountCount = role.accountCount
-  form.banEmail = role.banEmail
-  form.availDomain = role.availDomain
+  form.banEmail = [...(role.banEmail || [])]
+  form.availDomain = [...(role.availDomain || [])]
+  form.availDomainMode = role.availDomainMode || 'whitelist'
   nextTick(() => {
     tree.value.setCheckedKeys(role.permIds)
   })
@@ -422,8 +468,8 @@ function addRole() {
 
 
 function refresh() {
+  closeRoleMenu()
   tableLoading.value = true
-  roles.length = 0
   getRoleList()
 }
 
@@ -439,6 +485,7 @@ function getRoleList() {
 }
 
 function adjustWidth() {
+  closeRoleMenu()
   const w = window.innerWidth
   desShow.value = w > 767
   isMobile.value = w <= 640
@@ -453,14 +500,20 @@ window.onresize = () => {
 
 </script>
 <style scoped lang="scss">
+.role-domain-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; color:var(--el-text-color-primary); }
+.role-domain-heading > .el-select { width:112px; flex:0 0 112px; }
+.role-domain-policy > p { margin:7px 0 10px; color:var(--el-text-color-secondary); font-size:12px; line-height:1.6; }
 
 .perm-box {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: hidden;
   width: 100%;
 
   .perm-scrollbar {
-    height: 100%;
+    flex: 1;
+    min-height: 0;
   }
 }
 
@@ -469,6 +522,11 @@ window.onresize = () => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.role-card.role-menu-active,
+:deep(.el-table tr.role-menu-active > td.el-table__cell) {
+  background: var(--el-color-primary-light-9);
 }
 
 .role-card {
@@ -561,10 +619,11 @@ window.onresize = () => {
 }
 
 .header-actions {
+  flex-shrink: 0;
   padding: 10px 16px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--mobile-toolbar-gap, 12px);
   border-bottom: 1px solid var(--el-border-color-lighter);
   font-size: 18px;
 
@@ -578,12 +637,6 @@ window.onresize = () => {
     }
   }
 
-  .icon {
-    cursor: pointer;
-    color: var(--el-text-color-secondary);
-    transition: color 0.15s;
-    &:hover { color: var(--el-text-color-primary); }
-  }
 }
 
 .warning {

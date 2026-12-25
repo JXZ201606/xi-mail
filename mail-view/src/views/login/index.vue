@@ -1,184 +1,75 @@
 <template>
-  <div :class="['login-page', 'template-' + loginTemplate]" v-loading="oauthLoading" element-loading-text="登录中...">
-    <div
-      v-if="loginTemplate === 'custom' && customBackgroundUrl"
-      class="custom-background"
-      :style="{ backgroundImage: `url(${customBackgroundUrl})` }"
-      aria-hidden="true"
-    ></div>
-    <!-- Background decoration (gradient template only) -->
-    <div class="bg-layer">
-      <div class="bg-orb bg-orb-1"></div>
-      <div class="bg-orb bg-orb-2"></div>
-      <div class="bg-orb bg-orb-3"></div>
-      <div class="bg-grid"></div>
-    </div>
-
-    <!-- Ink template: editorial poster, intentionally separate from the form -->
-    <section v-if="loginTemplate === 'gradient'" class="ink-poster" aria-hidden="true">
-      <div class="ink-poster-top">
-        <span class="ink-index">01</span>
-        <span class="ink-rule"></span>
-        <span class="ink-caption">{{ $t('privateMailbox') }}</span>
-      </div>
-      <div class="ink-poster-copy">
-        <span class="ink-eyebrow">XI / MAIL</span>
-        <h2>{{ settingStore.settings.title }}</h2>
-        <p>{{ $t('mailInYourControl') }}</p>
-      </div>
-      <div class="ink-stamp">
-        <Icon icon="mingcute:mail-send-fill" width="22" height="22"/>
-      </div>
-    </section>
-
-    <!-- Minimal template: an editorial masthead instead of a decorative scene -->
+  <div :class="['login-page', 'template-' + loginTemplate]" v-loading="oauthLoading" :element-loading-text="$t('loadingIndicator')">
+    <div v-if="loginTemplate === 'custom' && customBackgroundUrl" class="custom-background" :style="{ backgroundImage: `url(${JSON.stringify(customBackgroundUrl)})` }" aria-hidden="true"></div>
+    <TwoFactorChallenge :challenge="twoFactorChallenge" @verified="finishTwoFactor" @cancel="twoFactorChallenge = ''" />
+    <!-- Each scene has its own composition; authentication stays shared. -->
     <header v-if="loginTemplate === 'minimal'" class="minimal-masthead">
       <div class="minimal-brand">
-        <Icon icon="mingcute:mail-send-line" width="19" height="19"/>
+        <BrandMark :size="25" />
         <span>{{ settingStore.settings.title }}</span>
       </div>
       <span class="minimal-edition">{{ $t('simpleAndFocused') }}</span>
     </header>
 
-    <!-- Split template: left brand panel -->
-    <div v-if="loginTemplate === 'split'" class="split-left">
-      <div class="split-brand">
-        <div class="split-logo">
-          <Icon icon="mingcute:mail-send-fill" width="28" height="28" />
+    <div class="card-wrapper" ref="sceneRoot" :class="{ 'is-revealing': revealing }">
+      <template v-if="loginTemplate === 'editorial'">
+        <header class="editorial-masthead">
+          <BrandMark :size="30" />
+          <h1>{{ settingStore.settings.title }}</h1>
+          <time>{{ editionDate }}</time>
+        </header>
+        <div class="editorial-print scene-art" aria-hidden="true" v-html="press"></div>
+      </template>
+      <div v-else-if="loginTemplate === 'window'" class="night-sky scene-art" aria-hidden="true" v-html="harbour"></div>
+      <div v-else-if="loginTemplate === 'grid'" class="grid-print scene-art" aria-hidden="true" v-html="composition"></div>
+      <div v-else-if="loginTemplate === 'envelope'" class="envelope-pocket" aria-hidden="true">
+        <div class="wax-seal"><BrandMark :size="27" /></div>
+      </div>
+      <template v-else-if="loginTemplate === 'passport'">
+        <section class="passport-cover">
+          <div class="passport-emblem"><BrandMark :size="34" /></div>
+          <h1>{{ settingStore.settings.title }}</h1>
+          <div class="passport-map" aria-hidden="true"></div>
+        </section>
+        <div class="passport-art scene-art" aria-hidden="true" v-html="transit"></div>
+      </template>
+      <section v-else-if="loginTemplate === 'verse'" class="verse-panel" :class="{ 'is-register': show !== 'login' }">
+        <div class="verse-petals" aria-hidden="true"><i v-for="n in 10" :key="n"></i></div>
+        <div class="scene-brand"><BrandMark :size="26" /><span>{{ settingStore.settings.title }}</span></div>
+        <div v-if="settingStore.settings.register === 0" class="verse-greeting">
+          <h1>{{ $t(show === 'login' ? 'noAccount' : 'hasAccount') }}</h1>
+          <button type="button" @click="show = show === 'login' ? 'register' : 'login'">
+            {{ $t(show === 'login' ? 'regSwitch' : 'loginSwitch') }}
+          </button>
         </div>
-        <h1 class="split-title">{{ settingStore.settings.title }}</h1>
-        <p class="split-desc">{{ $t('loginSubTitle') }}</p>
-        <div class="split-dots">
-          <span></span><span></span><span></span>
+      </section>
+      <section v-else-if="loginTemplate === 'crew'" class="crew-panel">
+        <div class="scene-brand"><BrandMark :size="28" /><span>{{ settingStore.settings.title }}</span></div>
+        <MailCrew :privacy="showPwd || (show !== 'login' && showConfirmPwd)" />
+      </section>
+      <template v-else-if="loginTemplate === 'fatfish'">
+        <div class="fish-panel" aria-hidden="true"
+          :class="{ 'is-private': showPwd || (show !== 'login' && showConfirmPwd), 'is-busy': loginLoading || registerLoading || oauthLoading }">
+          <span class="fish-wave"></span><span class="fish-look"></span>
+          <span class="fish-hide"></span><span class="fish-rice"></span>
         </div>
-      </div>
-    </div>
-
-    <!-- Glassmorphism template: full-screen image background -->
-    <div v-if="loginTemplate === 'glassmorphism'" class="glass-bg">
-      <div class="glass-orb glass-orb-1"></div>
-      <div class="glass-orb glass-orb-2"></div>
-      <div class="glass-orb glass-orb-3"></div>
-      <div class="glass-noise"></div>
-      <div class="glass-float glass-float-mail">
-        <Icon icon="mingcute:mail-open-line" width="18" height="18"/>
-        <span>{{ $t('mailReady') }}</span>
-      </div>
-      <div class="glass-float glass-float-lock">
-        <Icon icon="mingcute:shield-check-line" width="18" height="18"/>
-        <span>{{ $t('privateMailbox') }}</span>
-      </div>
-    </div>
-
-    <!-- Aurora template: right side brand panel -->
-    <div v-if="loginTemplate === 'aurora'" class="aurora-panel">
-      <div class="aurora-waves">
-        <div class="aurora-wave aurora-wave-1"></div>
-        <div class="aurora-wave aurora-wave-2"></div>
-        <div class="aurora-wave aurora-wave-3"></div>
-      </div>
-      <div class="aurora-stars"></div>
-      <div class="aurora-brand">
-        <div class="aurora-logo">
-          <Icon icon="mingcute:mail-send-fill" width="32" height="32" />
-        </div>
-        <h1 class="aurora-title">{{ settingStore.settings.title }}</h1>
-        <p class="aurora-desc">{{ $t('loginSubTitle') }}</p>
-        <div class="aurora-features">
-          <div class="aurora-feature">
-            <Icon icon="mingcute:shield-check-fill" width="18" height="18" />
-            <span>{{ $t('featureSecure') }}</span>
-          </div>
-          <div class="aurora-feature">
-            <Icon icon="mingcute:flash-fill" width="18" height="18" />
-            <span>{{ $t('featureFast') }}</span>
-          </div>
-          <div class="aurora-feature">
-            <Icon icon="mingcute:planet-fill" width="18" height="18" />
-            <span>{{ $t('featureGlobal') }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Geometric template: decorative shapes -->
-    <div v-if="loginTemplate === 'geometric'" class="geo-shapes">
-      <div class="geo-shape geo-circle"></div>
-      <div class="geo-shape geo-square"></div>
-      <div class="geo-shape geo-triangle"></div>
-      <div class="geo-shape geo-donut"></div>
-      <div class="geo-grid"></div>
-      <div class="geo-copy">
-        <span>MAIL / 06</span>
-        <strong>{{ $t('mailWithoutLimits') }}</strong>
-      </div>
-    </div>
-
-    <!-- Envelope template: tactile mail piece and sliding registration letter -->
-    <section v-if="loginTemplate === 'envelope'" class="envelope-scene" aria-hidden="true">
-      <div class="envelope-return">
-        <Icon icon="mingcute:mail-send-line" width="17" height="17" />
-        <span>{{ settingStore.settings.title }}</span>
-      </div>
-      <div class="envelope-postmark">
-        <span>XI MAIL</span>
-        <b>{{ new Date().getFullYear() }}</b>
-      </div>
-      <div class="envelope-airmail"></div>
-      <p>{{ $t('envelopeNote') }}</p>
-    </section>
-
-    <!-- Terminal template: deliberately plain text workstation -->
-    <section v-if="loginTemplate === 'terminal'" class="terminal-aside" aria-hidden="true">
-      <pre>XI-MAIL SYSTEM
-----------------
-SMTP  READY
-IMAP  READY
-AUTH  WAITING
-
-{{ $t('terminalHint') }}</pre>
-      <span class="terminal-cursor">_</span>
-    </section>
-
-    <!-- Passport template: postal identity booklet -->
-    <section v-if="loginTemplate === 'passport'" class="passport-scene" aria-hidden="true">
-      <div class="passport-number">XM · {{ new Date().getFullYear() }} · 09</div>
-      <div class="passport-stamp">
-        <Icon icon="mingcute:mail-send-line" width="25" height="25" />
-        <span>XI MAIL</span>
-      </div>
-      <div class="passport-route">
-        <i></i><span>{{ $t('passportRoute') }}</span><i></i>
-      </div>
-    </section>
-
-    <!-- Centered card -->
-    <div class="card-wrapper">
-      <div v-if="loginTemplate === 'glassmorphism'" class="glass-window-bar" aria-hidden="true">
-        <div class="glass-window-dots"><span></span><span></span><span></span></div>
-        <span>{{ settingStore.settings.title }}</span>
-        <Icon icon="mingcute:more-2-fill" width="15" height="15"/>
-      </div>
-      <div v-if="loginTemplate === 'terminal'" class="terminal-window-bar" aria-hidden="true">
-        <span>[ XI-MAIL / AUTH ]</span>
-        <span>tty-07</span>
-      </div>
-      <div class="auth-card" :class="{ 'is-register': show !== 'login' }" v-motion :initial="{ opacity: 0, y: 24, scale: 0.98 }" :enter="{ opacity: 1, y: 0, scale: 1, transition: { duration: 400 } }">
+        <FishCompanion />
+      </template>
+      <div ref="authCard" class="auth-card" :class="{ 'is-register': show !== 'login' }" v-motion :initial="{ opacity: 0, y: 24, scale: 0.98 }" :enter="{ opacity: 1, y: 0, scale: 1, transition: { duration: 400 } }">
+        <div v-if="loginTemplate === 'envelope'" class="letter-postage scene-art" aria-hidden="true" v-html="postage"></div>
         <!-- Logo + Title -->
         <div class="card-header">
           <div class="logo-icon">
-            <Icon icon="mingcute:mail-send-fill" width="22" height="22" />
+            <BrandMark :size="30" />
           </div>
           <h1 class="app-name">{{ settingStore.settings.title }}</h1>
         </div>
 
         <!-- Heading -->
-        <Transition name="hd" mode="out-in">
-          <div class="card-heading" :key="show">
-            <h2>{{ show === 'login' ? $t('loginTitle') : $t('regTitle') }}</h2>
-            <p>{{ show === 'login' ? $t('loginSubTitle') : $t('regSubTitle') }}</p>
-          </div>
-        </Transition>
+        <div class="card-heading">
+          <h2>{{ $t(show === 'login' ? 'authSignIn' : 'authCreate') }}</h2>
+          <p>{{ show === 'login' ? $t('loginSubTitle') : $t('regSubTitle') }}</p>
+        </div>
 
         <!-- Server selector (standalone mode with multiple servers) -->
         <div v-if="serverStore.isStandalone && serverStore.servers.length > 1" class="server-selector">
@@ -199,133 +90,133 @@ AUTH  WAITING
         </div>
 
         <!-- Forms -->
-        <Transition name="form" mode="out-in">
-          <!-- LOGIN -->
-          <div v-if="show === 'login'" key="login" class="fields login-fields">
-            <div class="field field-email">
-              <label>{{ $t('emailAccount') }}</label>
-              <div class="input-group" :class="{ 'has-suffix': settingStore.settings.loginDomain === 0 && hasDomains }">
-                <div class="input-main">
-                  <Icon class="input-icon" icon="mingcute:mail-line" width="16" height="16" />
-                  <input v-model="form.email" type="text" autocomplete="off"
-                    :placeholder="(settingStore.settings.loginDomain === 0 && hasDomains) ? 'username' : $t('emailAccount')" />
-                </div>
-                <div v-if="settingStore.settings.loginDomain === 0 && hasDomains" class="input-suffix" @click.stop="openSelect">
-                  <span>{{ suffix }}</span>
-                  <Icon icon="mingcute:down-line" width="11" height="11" />
-                  <el-select v-if="show === 'login'" ref="mySelect" v-model="suffix" class="hidden-select" :popper-class="suffixPopperClass">
-                    <el-option v-for="d in domainList" :key="d" :label="d" :value="d" />
-                  </el-select>
-                </div>
+        <!-- LOGIN -->
+        <div v-if="show === 'login'" key="login" class="fields login-fields">
+          <div class="field field-email">
+            <label for="login-email">{{ $t('emailAccount') }}</label>
+            <div class="input-group" :class="{ 'has-suffix': showLoginSuffix }">
+              <div class="input-main">
+                <Icon class="input-icon" icon="mingcute:mail-line" width="16" height="16" />
+                <input id="login-email" v-model="form.email" type="text" autocomplete="off"
+                  :placeholder="(settingStore.settings.loginDomain === 0 && hasDomains) ? $t('loginAccountPlaceholder') : $t('emailAccount')" />
+              </div>
+              <div v-if="showLoginSuffix" class="input-suffix" @click.stop="openSelect">
+                <span :title="suffix">{{ suffix }}</span>
+                <Icon icon="mingcute:down-line" width="11" height="11" />
+                <el-select v-if="show === 'login'" ref="mySelect" v-model="suffix" class="hidden-select" :popper-class="suffixPopperClass">
+                  <el-option v-for="d in domainList" :key="d" :label="d" :value="d" />
+                </el-select>
               </div>
             </div>
-
-            <div class="field field-password">
-              <label>{{ $t('password') }}</label>
-              <div class="input-main standalone">
-                <Icon class="input-icon" icon="mingcute:lock-line" width="16" height="16" />
-                <input v-model="form.password" :type="showPwd ? 'text' : 'password'" autocomplete="off" :placeholder="$t('password')" />
-                <button class="toggle-pwd" @click="showPwd = !showPwd" type="button" tabindex="-1">
-                  <Icon :icon="showPwd ? 'mingcute:eye-line' : 'mingcute:eye-close-line'" width="15" height="15" />
-                </button>
-              </div>
-            </div>
-
-            <button class="primary-btn" @click="submit" :disabled="loginLoading">
-              <Icon v-if="loginLoading" icon="mingcute:loading-fill" class="spin" width="16" height="16" />
-              <span v-else>{{ $t('loginBtn') }}</span>
-            </button>
-
-            <template v-if="settingStore.settings.linuxdoSwitch">
-              <div class="divider"><span>{{ $t('orDivider') }}</span></div>
-              <button class="social-btn" @click="linuxDoLogin">
-                <el-avatar src="/image/linuxdo.webp" :size="16" style="flex-shrink:0" />
-                <span>{{ $t('continueWith') }} LinuxDo</span>
-              </button>
-            </template>
           </div>
 
-          <!-- REGISTER -->
-          <div v-else key="register" class="fields register-fields">
-            <div class="field field-email">
-              <label>{{ $t('emailAccount') }}</label>
-              <div class="input-group" :class="{ 'has-suffix': hasDomains }">
-                <div class="input-main">
-                  <Icon class="input-icon" icon="mingcute:mail-line" width="16" height="16" />
-                  <input v-model="registerForm.email" type="text" autocomplete="off"
-                    :placeholder="hasDomains ? 'username' : $t('emailAccount')" />
-                </div>
-                <div v-if="hasDomains" class="input-suffix" @click.stop="openSelect">
-                  <span>{{ suffix }}</span>
-                  <Icon icon="mingcute:down-line" width="11" height="11" />
-                  <el-select v-if="show !== 'login'" ref="mySelect" v-model="suffix" class="hidden-select" :popper-class="suffixPopperClass">
-                    <el-option v-for="d in domainList" :key="d" :label="d" :value="d" />
-                  </el-select>
-                </div>
-              </div>
-            </div>
-
-            <div class="field field-password">
-              <label>{{ $t('password') }}</label>
-              <div class="input-main standalone">
-                <Icon class="input-icon" icon="mingcute:lock-line" width="16" height="16" />
-                <input v-model="registerForm.password" :type="showPwd ? 'text' : 'password'" autocomplete="off" :placeholder="$t('password')" />
-                <button class="toggle-pwd" @click="showPwd = !showPwd" type="button" tabindex="-1">
-                  <Icon :icon="showPwd ? 'mingcute:eye-line' : 'mingcute:eye-close-line'" width="15" height="15" />
-                </button>
-              </div>
-            </div>
-
-            <div class="field field-confirm">
-              <label>{{ $t('confirmPwd') }}</label>
-              <div class="input-main standalone" :class="{ error: registerForm.confirmPassword && registerForm.password !== registerForm.confirmPassword }">
-                <Icon class="input-icon" icon="mingcute:lock-check-line" width="16" height="16" />
-                <input v-model="registerForm.confirmPassword" :type="showConfirmPwd ? 'text' : 'password'" autocomplete="off" :placeholder="$t('confirmPwd')" />
-                <button class="toggle-pwd" @click="showConfirmPwd = !showConfirmPwd" type="button" tabindex="-1">
-                  <Icon :icon="showConfirmPwd ? 'mingcute:eye-line' : 'mingcute:eye-close-line'" width="15" height="15" />
-                </button>
-              </div>
-            </div>
-
-            <div v-if="settingStore.settings.regKey === 0 || settingStore.settings.regKey === 2" class="field field-reg-key">
-              <label>{{ settingStore.settings.regKey === 0 ? $t('regKey') : $t('regKeyOptional') }}</label>
-              <div class="input-main standalone">
-                <Icon class="input-icon" icon="mingcute:key-2-line" width="16" height="16" />
-                <input v-model="registerForm.code" type="text" autocomplete="off"
-                  :placeholder="settingStore.settings.regKey === 0 ? $t('regKey') : $t('regKeyOptional')" />
-              </div>
-              <div class="reg-key-tips">
-                <span v-if="currentRegKeyHint" class="reg-key-hint">{{ currentRegKeyHint }}</span>
-                <a v-if="settingStore.settings.regKeyLink" class="reg-key-link" :href="settingStore.settings.regKeyLink" target="_blank" rel="noopener noreferrer">
-                  <Icon icon="mingcute:external-link-line" width="13" height="13" />
-                  {{ $t('getRegKey') }}
-                </a>
-              </div>
-            </div>
-
-            <div v-show="verifyShow" class="register-turnstile"
-              :data-sitekey="settingStore.settings.siteKey"
-              data-callback="onTurnstileSuccess"
-              data-error-callback="onTurnstileError"
-              data-after-interactive-callback="loadAfter"
-              data-before-interactive-callback="loadBefore">
-              <span class="err-text" v-if="botJsError">{{ $t('verifyModuleFailed') }}</span>
-            </div>
-
-            <button class="primary-btn" @click="submitRegister" :disabled="registerLoading">
-              <Icon v-if="registerLoading" icon="mingcute:loading-fill" class="spin" width="16" height="16" />
-              <span v-else>{{ $t('regBtn') }}</span>
-            </button>
-
-            <template v-if="settingStore.settings.linuxdoSwitch">
-              <div class="divider"><span>{{ $t('orDivider') }}</span></div>
-              <button class="social-btn" @click="linuxDoLogin">
-                <el-avatar src="/image/linuxdo.webp" :size="16" style="flex-shrink:0" />
-                <span>{{ $t('continueWith') }} LinuxDo</span>
+          <div class="field field-password">
+            <label for="login-password">{{ $t('password') }}</label>
+            <div class="input-main standalone">
+              <Icon class="input-icon" icon="mingcute:lock-line" width="16" height="16" />
+              <input id="login-password" v-model="form.password" :type="showPwd ? 'text' : 'password'" autocomplete="off" :placeholder="$t('password')" />
+              <button class="toggle-pwd" @click="showPwd = !showPwd" type="button" tabindex="-1">
+                <Icon :icon="showPwd ? 'mingcute:eye-line' : 'mingcute:eye-close-line'" width="15" height="15" />
               </button>
-            </template>
+            </div>
           </div>
-        </Transition>
+
+          <div v-if="showLoginVerify">
+            <div ref="loginVerifyHost"></div>
+            <span v-if="loginVerifyError" class="err-text">{{ $t('verifyModuleFailed') }}</span>
+          </div>
+          <button class="primary-btn" @click="submit" :disabled="loginLoading">
+            <Icon v-if="loginLoading" icon="mingcute:loading-fill" class="spin" width="16" height="16" />
+            <span v-else>{{ $t('loginBtn') }}</span>
+          </button>
+
+          <template v-if="enabledOAuthProviders.length">
+            <div class="divider"><span>{{ $t('orDivider') }}</span></div>
+            <div class="social-providers" :style="{ '--provider-count': Math.min(enabledOAuthProviders.length, 3) }">
+              <button v-for="provider in enabledOAuthProviders" :key="provider.id" class="social-btn" :aria-label="$t('oauthSignInWith', { provider: provider.name })" :disabled="oauthLoading" @click="providerLogin(provider.id)">
+                <img :src="provider.logo" alt="" width="18" height="18" />
+                <span>{{ provider.name }}</span>
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <!-- REGISTER -->
+        <div v-else key="register" class="fields register-fields">
+          <div class="field field-email">
+            <label for="register-email">{{ $t('emailAccount') }}</label>
+            <div class="input-group" :class="{ 'has-suffix': showRegisterSuffix }">
+              <div class="input-main">
+                <Icon class="input-icon" icon="mingcute:mail-line" width="16" height="16" />
+                <input id="register-email" v-model="registerForm.email" type="text" autocomplete="off"
+                  :placeholder="hasDomains ? 'username' : $t('emailAccount')" />
+              </div>
+              <div v-if="showRegisterSuffix" class="input-suffix" @click.stop="openSelect">
+                <span :title="suffix">{{ suffix }}</span>
+                <Icon icon="mingcute:down-line" width="11" height="11" />
+                <el-select v-if="show !== 'login'" ref="mySelect" v-model="suffix" class="hidden-select" :popper-class="suffixPopperClass">
+                  <el-option v-for="d in domainList" :key="d" :label="d" :value="d" />
+                </el-select>
+              </div>
+            </div>
+          </div>
+
+          <div class="field field-password">
+            <label for="register-password">{{ $t('password') }}</label>
+            <div class="input-main standalone">
+              <Icon class="input-icon" icon="mingcute:lock-line" width="16" height="16" />
+              <input id="register-password" v-model="registerForm.password" :type="showPwd ? 'text' : 'password'" autocomplete="new-password" :placeholder="$t('pwdRuleHint')" :title="$t('pwdWeakMsg')" />
+              <button class="toggle-pwd" @click="showPwd = !showPwd" type="button" tabindex="-1">
+                <Icon :icon="showPwd ? 'mingcute:eye-line' : 'mingcute:eye-close-line'" width="15" height="15" />
+              </button>
+            </div>
+          </div>
+
+          <div class="field field-confirm">
+            <label for="register-confirm">{{ $t('confirmPwd') }}</label>
+            <div class="input-main standalone" :class="{ error: registerForm.confirmPassword && registerForm.password !== registerForm.confirmPassword }">
+              <Icon class="input-icon" icon="mingcute:lock-check-line" width="16" height="16" />
+              <input id="register-confirm" v-model="registerForm.confirmPassword" :type="showConfirmPwd ? 'text' : 'password'" autocomplete="off" :placeholder="$t('confirmPwd')" />
+              <button class="toggle-pwd" @click="showConfirmPwd = !showConfirmPwd" type="button" tabindex="-1">
+                <Icon :icon="showConfirmPwd ? 'mingcute:eye-line' : 'mingcute:eye-close-line'" width="15" height="15" />
+              </button>
+            </div>
+          </div>
+
+          <PasswordRequirements :value="registerForm.password" class="register-password-feedback"/>
+          <div class="register-address-hint">{{ $t('registerAddressHint') }}</div>
+          <div v-if="settingStore.settings.regKey === 0 || settingStore.settings.regKey === 2" class="field field-reg-key">
+            <label for="register-code">{{ settingStore.settings.regKey === 0 ? $t('regKey') : $t('regKeyOptional') }}</label>
+            <div class="input-main standalone">
+              <Icon class="input-icon" icon="mingcute:key-2-line" width="16" height="16" />
+              <input id="register-code" v-model="registerForm.code" type="text" autocomplete="off"
+                :placeholder="settingStore.settings.regKey === 0 ? $t('regKey') : $t('regKeyOptional')" />
+            </div>
+            <div class="reg-key-tips">
+              <span v-if="currentRegKeyHint" class="reg-key-hint">{{ currentRegKeyHint }}</span>
+              <a v-if="settingStore.settings.regKeyLink" class="reg-key-link" :href="settingStore.settings.regKeyLink" target="_blank" rel="noopener noreferrer">
+                <Icon icon="mingcute:external-link-line" width="13" height="13" />
+                {{ $t('getRegKey') }}
+              </a>
+            </div>
+          </div>
+
+          <div v-show="verifyShow" class="register-turnstile"
+            :data-sitekey="settingStore.settings.siteKey"
+            data-callback="onTurnstileSuccess"
+            data-error-callback="onTurnstileError"
+            data-after-interactive-callback="loadAfter"
+            data-before-interactive-callback="loadBefore">
+            <span class="err-text" v-if="botJsError">{{ $t('verifyModuleFailed') }}</span>
+          </div>
+
+          <button class="primary-btn" @click="submitRegister" :disabled="registerLoading">
+            <Icon v-if="registerLoading" icon="mingcute:loading-fill" class="spin" width="16" height="16" />
+            <span v-else>{{ $t('regBtn') }}</span>
+          </button>
+
+
+        </div>
       </div>
 
       <!-- Footer below card -->
@@ -335,50 +226,32 @@ AUTH  WAITING
           <span>{{ $t('openSource') }}</span>
         </a>
       </div>
+      <LanguageSwitcher floating />
     </div>
 
-    <!-- OAuth bind dialog -->
-    <el-dialog class="bind-dlg" v-model="showBindForm" title="绑定邮箱" :width="400">
-      <div class="bind-body">
-        <div class="field">
-          <label>邮箱地址</label>
-          <div class="input-group" :class="{ 'has-suffix': hasDomains }">
-            <div class="input-main">
-              <Icon class="input-icon" icon="mingcute:mail-line" width="16" height="16" />
-              <input v-model="bindForm.email" type="text" autocomplete="off"
-                :placeholder="hasDomains ? 'username' : $t('emailAccount')" />
-            </div>
-            <div v-if="hasDomains" class="input-suffix" @click.stop="openSelect">
-              <span>{{ suffix }}</span>
-              <Icon icon="mingcute:down-line" width="11" height="11" />
-              <el-select ref="mySelect" v-model="suffix" class="hidden-select" :popper-class="suffixPopperClass">
-                <el-option v-for="d in domainList" :key="d" :label="d" :value="d" />
-              </el-select>
-            </div>
-          </div>
-        </div>
-        <div v-if="settingStore.settings.regKey === 0 || settingStore.settings.regKey === 2" class="field" style="margin-top: 4px">
-          <label>{{ settingStore.settings.regKey === 0 ? $t('regKey') : $t('regKeyOptional') }}</label>
-          <div class="input-main standalone">
-            <Icon class="input-icon" icon="mingcute:key-2-line" width="16" height="16" />
-            <input v-model="bindForm.code" type="text" autocomplete="off"
-              :placeholder="settingStore.settings.regKey === 0 ? $t('regKey') : $t('regKeyOptional')" />
-          </div>
-        </div>
-        <button class="primary-btn" style="margin-top: 16px" @click="bind" :disabled="bindLoading">
-          <Icon v-if="bindLoading" icon="mingcute:loading-fill" class="spin" width="16" height="16" />
-          <span v-else>绑定</span>
-        </button>
-      </div>
-    </el-dialog>
+
   </div>
 </template>
 
 <script setup>
+import BrandMark from '@/components/BrandMark.vue';
+import MailCrew from './templates/MailCrew.vue';
+import FishCompanion from './templates/FishCompanion.vue';
+// Only bundled artwork is inlined so individual parts can move independently.
+import press from './templates/press.svg?raw';
+import harbour from './templates/harbour.svg?raw';
+import composition from './templates/composition.svg?raw';
+import transit from './templates/transit.svg?raw';
+import postage from './templates/postage.svg?raw';
+import { useLoginScene } from './templates/use-login-scene.js';
+import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
+import TwoFactorChallenge from '@/components/TwoFactorChallenge.vue';
+import PasswordRequirements from '@/components/PasswordRequirements.vue';
 import router from "@/router";
-import {computed, nextTick, onMounted, reactive, ref} from "vue";
+import {computed, nextTick, onBeforeUnmount, reactive, ref, watch} from "vue";
 import {login, register} from "@/request/login.js";
 import {isEmail} from "@/utils/verify-utils.js";
+import {isStrongPassword} from '@/utils/password.js';
 import {useSettingStore} from "@/store/setting.js";
 import {useAccountStore} from "@/store/account.js";
 import {useUserStore} from "@/store/user.js";
@@ -387,27 +260,29 @@ import {Icon} from "@iconify/vue";
 import {loginUserInfo} from "@/request/my.js";
 import {permsToRouter} from "@/perm/perm.js";
 import {useI18n} from "vue-i18n";
-import {oauthBindUser, oauthLinuxDoLogin} from "@/request/ouath.js";
+import {activateLanguage,registrationHint} from '@/i18n/language.js';
+import {startOAuth} from '@/utils/oauth.js';
+import {OAUTH_PROVIDERS} from '@/config/oauth-providers.js';
 import {useServerStore} from "@/store/server.js";
-import {websiteConfig} from "@/request/setting.js";
-import {cvtR2Url} from "@/utils/convert.js";
+import {websiteConfig,clientConfig} from "@/request/setting.js";
+import {normalizeLoginTemplate} from '@/config/login-templates.js';
+import {loginBackgroundUrl} from '@/utils/convert.js';
 
-const {t} = useI18n();
+const { t, locale } = useI18n();
+const editionDate = computed(() => new Date().toLocaleDateString(locale.value, {
+  year: 'numeric', month: 'short', day: 'numeric'
+}));
 const accountStore = useAccountStore();
 const userStore = useUserStore();
 const uiStore = useUiStore();
 const settingStore = useSettingStore();
 const serverStore = useServerStore();
-const loginTemplate = computed(() => settingStore.settings?.loginTemplate || 'gradient');
-const customBackgroundUrl = computed(() => {
-  const background = settingStore.settings?.background;
-  return background ? cvtR2Url(background) : '';
-});
+const loginTemplate = computed(() => normalizeLoginTemplate(settingStore.settings?.loginTemplate));
+const customBackgroundUrl = computed(() => loginBackgroundUrl(settingStore.settings?.background));
 const currentRegKeyHint = computed(() => {
   const s = settingStore.settings;
   if (!s) return '';
-  if (settingStore.lang === 'en' && s.regKeyHintEn) return s.regKeyHintEn;
-  return s.regKeyHint || '';
+  return registrationHint(s.regKeyHint || '');
 });
 const activeServerSelect = ref(serverStore.activeServerId);
 function onServerChange(id) {
@@ -419,27 +294,47 @@ function onServerChange(id) {
   }).catch(() => {});
 }
 const loginLoading = ref(false);
-const bindLoading = ref(false);
 const oauthLoading = ref(false);
-const showBindForm = ref(false);
+const enabledOAuthProviders = computed(() => OAUTH_PROVIDERS.filter(provider => settingStore.settings[provider.id + 'Switch']));
 const show = ref('login');
+const authCard = ref(null);
+// Measure both real forms, never a transient empty card. A second click
+// starts from the current interpolated height rather than the last target.
+let resizing;
+watch(show, async () => {
+  const card = authCard.value;
+  if (!card?.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const before = card.querySelector('.fields').offsetHeight;
+  resizing?.cancel();
+  await nextTick();
+  if (authCard.value !== card) return;
+  const fields = card.querySelector('.fields');
+  const after = fields.offsetHeight;
+  if (before !== after) {
+    resizing = fields.animate([{ height: before + 'px' }, { height: after + 'px' }],
+      { duration: 240, easing: 'cubic-bezier(.22,.7,.3,1)' });
+  }
+});
+onBeforeUnmount(() => resizing?.cancel());
 const showPwd = ref(false);
 const showConfirmPwd = ref(false);
+const revealing = computed(() => showPwd.value || (show.value !== 'login' && showConfirmPwd.value));
+const sceneRoot = useLoginScene(loginTemplate, show, revealing);
 
-const bindForm = reactive({ email: '', oauthUserId: '', code: '' });
 const form = reactive({ email: '', password: '' });
+const twoFactorChallenge = ref('');
+async function finishTwoFactor(token) { twoFactorChallenge.value = ''; await saveToken(token); }
 const mySelect = ref();
 const suffix = ref('');
 const registerForm = reactive({ email: '', password: '', confirmPassword: '', code: null });
-const domainList = settingStore.domainList;
-const hasDomains = computed(() => domainList && domainList.length > 0);
-const suffixPopperClass = computed(() =>
-  ['glassmorphism', 'aurora', 'terminal'].includes(settingStore.settings?.loginTemplate)
-    ? 'xi-dark-login-dropdown'
-    : ''
-);
+const domainList = computed(() => settingStore.domainList || []);
+const hasDomains = computed(() => domainList.value.length > 0);
+const showLoginSuffix = computed(() => settingStore.settings.loginDomain === 0 && hasDomains.value && !form.email.includes('@'));
+const showRegisterSuffix = computed(() => hasDomains.value && !registerForm.email.includes('@'));
+const suffixPopperClass = '';
 const registerLoading = ref(false);
-suffix.value = domainList[0];
+suffix.value = domainList.value[0] || '';
+watch(domainList, domains => { if (!domains.includes(suffix.value)) suffix.value = domains[0] || ''; });
 
 if (serverStore.isStandalone && !settingStore.settings?.title && serverStore.servers.length > 0) {
   websiteConfig().then(s => {
@@ -450,6 +345,47 @@ if (serverStore.isStandalone && !settingStore.settings?.title && serverStore.ser
 }
 
 const verifyShow = ref(false);
+const showLoginVerify = ref(false);
+const loginVerifyMode = computed(() => settingStore.settings.loginVerify ?? (settingStore.settings.loginVerification ? 0 : 1));
+const loginVerifyHost = ref(null);
+const loginVerifyError = ref(false);
+let loginWidgetId = null;
+let loginVerifyToken = '';
+
+function clearLoginVerification() {
+  loginVerifyToken = '';
+  if (loginWidgetId !== null) window.turnstile?.remove(loginWidgetId);
+  loginWidgetId = null;
+  loginVerifyError.value = false;
+}
+
+watch(loginVerifyHost, host => { if (!host) clearLoginVerification(); });
+watch(() => serverStore.activeServerId, () => {
+  showLoginVerify.value = false;
+  clearLoginVerification();
+});
+watch(() => settingStore.settings.siteKey, clearLoginVerification);
+onBeforeUnmount(clearLoginVerification);
+
+async function prepareLoginVerification() {
+  showLoginVerify.value = true;
+  await nextTick();
+  if (!loginVerifyHost.value || loginWidgetId !== null) return;
+  try {
+    loginWidgetId = window.turnstile.render(loginVerifyHost.value, {
+      sitekey: settingStore.settings.siteKey,
+      action: 'login',
+      size: 'flexible',
+      callback: token => { loginVerifyError.value = false; loginVerifyToken = token; },
+      'expired-callback': () => { loginVerifyToken = ''; },
+      'error-callback': () => { loginVerifyToken = ''; loginVerifyError.value = true; },
+    });
+    loginVerifyError.value = false;
+  } catch {
+    loginVerifyError.value = true;
+  }
+}
+
 let verifyToken = '';
 let turnstileId = null;
 const botJsError = ref(false);
@@ -471,84 +407,76 @@ window.loadBefore = () => {};
 
 const openSelect = () => { mySelect.value.toggleMenu(); };
 
-function linuxDoLogin() {
-  const clientId = settingStore.settings.linuxdoClientId;
-  const redirectUri = encodeURIComponent(settingStore.settings.linuxdoCallbackUrl);
-  window.location.href =
-    `https://connect.linux.do/oauth2/authorize?client_id=${clientId}&redirect_uri=${redirectUri}&response_type=code&scope=openid+profile+email`;
+async function providerLogin(provider) {
+  oauthLoading.value = true;
+  try { await startOAuth(provider); } catch { oauthLoading.value = false; }
 }
 
-linuxDoGetUser();
-
-async function linuxDoGetUser() {
-  const params = new URLSearchParams(window.location.search);
-  const code = params.get('code');
-  if (code) {
-    oauthLoading.value = true;
-    oauthLinuxDoLogin(code).then(data => {
-      bindForm.oauthUserId = data.userInfo.oauthUserId;
-      if (!data.token) {
-        showBindForm.value = true;
-        oauthLoading.value = false;
-        ElMessage({ message: '请注册绑定一个邮箱', type: 'warning', duration: 4000, plain: true });
-        return;
-      }
-      saveToken(data.token);
-    }).catch(() => { oauthLoading.value = false; });
-  }
-  window.history.replaceState({}, '', window.location.origin + window.location.pathname);
-}
-
-function bind() {
-  if (!bindForm.email) { ElMessage({ message: t('emptyEmailMsg'), type: 'error', plain: true }); return; }
-  if (bindForm.email.length < settingStore.settings.minEmailPrefix) {
-    ElMessage({ message: t('minEmailPrefix', { msg: settingStore.settings.minEmailPrefix }), type: 'error', plain: true }); return;
-  }
-  const bindSuffix = hasDomains.value ? suffix.value : '';
-  if (!isEmail(bindForm.email + bindSuffix)) { ElMessage({ message: t('notEmailMsg'), type: 'error', plain: true }); return; }
-  if (settingStore.settings.regKey === 0 && !bindForm.code) {
-    ElMessage({ message: t('emptyRegKeyMsg'), type: 'error', plain: true }); return;
-  }
-  bindLoading.value = true;
-  oauthBindUser({ email: bindForm.email + bindSuffix, oauthUserId: bindForm.oauthUserId, code: bindForm.code })
-    .then(data => { saveToken(data.token); })
-    .catch(() => { bindLoading.value = false; });
-}
-
-const submit = () => {
+const submit = async () => {
+  if (loginLoading.value) return;
   if (!form.email) { ElMessage({ message: t('emptyEmailMsg'), type: 'error', plain: true }); return; }
-  const email = form.email + (settingStore.settings.loginDomain === 0 && hasDomains.value ? suffix.value : '');
+  const email = form.email.trim() + (showLoginSuffix.value ? suffix.value : '');
   if (!isEmail(email)) { ElMessage({ message: t('notEmailMsg'), type: 'error', plain: true }); return; }
   if (!form.password) { ElMessage({ message: t('emptyPwdMsg'), type: 'error', plain: true }); return; }
   loginLoading.value = true;
-  login(email, form.password)
-    .then(async data => { await saveToken(data.token); })
-    .finally(() => { loginLoading.value = false; });
+  let submittedWidget = null;
+  try {
+    if ((loginVerifyMode.value === 0 || showLoginVerify.value) && !loginVerifyToken) {
+      await prepareLoginVerification();
+      if (loginWidgetId !== null && !loginVerifyError.value) ElMessage.info(t('botVerifyMsg'));
+      return;
+    }
+    const token = loginVerifyToken;
+    if (token) submittedWidget = loginWidgetId;
+    loginVerifyToken = '';
+    const data = await login(email, form.password, token);
+    if (data.requiresTwoFactor) {
+      form.password = '';
+      twoFactorChallenge.value = data.challenge;
+    } else await saveToken(data.token);
+  } catch (error) {
+    if (error?.code === 428) {
+      if (!settingStore.settings.siteKey) {
+        const activeServerId = serverStore.activeServerId;
+        const config = await websiteConfig().catch(() => null);
+        if (!config || serverStore.activeServerId !== activeServerId) return;
+        settingStore.settings.siteKey = config.siteKey;
+      }
+      await prepareLoginVerification();
+    }
+  } finally {
+    if (submittedWidget !== null && submittedWidget === loginWidgetId) window.turnstile?.reset(submittedWidget);
+    loginLoading.value = false;
+  }
 };
 
 async function saveToken(token) {
   const sid = serverStore.activeServer?.id || 'local'
   serverStore.setToken(sid, token)
   const user = await loginUserInfo();
-  accountStore.currentAccountId = user.account.accountId;
+  const privateConfig = await clientConfig().catch(() => null);
+  if (privateConfig) settingStore.settings = { ...settingStore.settings, ...privateConfig };
+  try { await activateLanguage(settingStore.lang, { persist: false, publicOnly: false }); } catch {}
+  accountStore.currentAccountId = user.account.accountId || 0;
   accountStore.currentAccount = user.account;
   userStore.user = user;
+  settingStore.domainList = user.domainList || settingStore.domainList;
   permsToRouter(user.permKeys).forEach(r => { router.addRoute('layout', r); });
+  uiStore.noticeLogin = true;
   await router.replace({ name: 'layout' });
-  uiStore.showNotice();
   oauthLoading.value = false;
-  bindLoading.value = false;
 }
 
 function submitRegister() {
   if (!registerForm.email) { ElMessage({ message: t('emptyEmailMsg'), type: 'error', plain: true }); return; }
-  if (registerForm.email.length < settingStore.settings.minEmailPrefix) {
+  if (showRegisterSuffix.value && registerForm.email.trim().length < settingStore.settings.minEmailPrefix) {
     ElMessage({ message: t('minEmailPrefix', { msg: settingStore.settings.minEmailPrefix }), type: 'error', plain: true }); return;
   }
-  const regSuffix = hasDomains.value ? suffix.value : '';
-  if (!isEmail(registerForm.email + regSuffix)) { ElMessage({ message: t('notEmailMsg'), type: 'error', plain: true }); return; }
+  const regSuffix = showRegisterSuffix.value ? suffix.value : '';
+  const email = registerForm.email.trim() + regSuffix;
+  if (!isEmail(email)) { ElMessage({ message: t('notEmailMsg'), type: 'error', plain: true }); return; }
   if (!registerForm.password) { ElMessage({ message: t('emptyPwdMsg'), type: 'error', plain: true }); return; }
-  if (registerForm.password.length < 6) { ElMessage({ message: t('pwdLengthMsg'), type: 'error', plain: true }); return; }
+  if (!isStrongPassword(registerForm.password)) { ElMessage({ message: t('pwdWeakMsg'), type: 'error', plain: true }); return; }
   if (registerForm.password !== registerForm.confirmPassword) {
     ElMessage({ message: t('confirmPwdFailMsg'), type: 'error', plain: true }); return;
   }
@@ -570,7 +498,7 @@ function submitRegister() {
     return;
   }
   registerLoading.value = true;
-  register({ email: registerForm.email + regSuffix, password: registerForm.password, token: verifyToken, code: registerForm.code })
+  register({ email, password: registerForm.password, token: verifyToken, code: registerForm.code })
     .then(({ regVerifyOpen }) => {
       show.value = 'login';
       Object.assign(registerForm, { email: '', password: '', confirmPassword: '', code: '' });
@@ -598,26 +526,26 @@ function submitRegister() {
 
 /* ── Dark login templates: readable suffix dropdown ── */
 .xi-dark-login-dropdown {
-  background: #16121e !important;
-  border-color: rgba(255, 255, 255, 0.10) !important;
+  background: #303b38 !important;
+  border-color: #4b5855 !important;
 }
 .xi-dark-login-dropdown .el-select-dropdown__list {
   padding: 4px 0;
 }
 .xi-dark-login-dropdown .el-select-dropdown__item {
-  color: rgba(240, 240, 255, 0.80);
+  color: #dce5d7;
 }
 .xi-dark-login-dropdown .el-select-dropdown__item.is-hovering {
   background: rgba(255, 255, 255, 0.08) !important;
-  color: #f0f0ff;
+  color: #e4e9df;
 }
 .xi-dark-login-dropdown .el-select-dropdown__item.is-selected {
-  color: var(--el-color-primary);
+  color: #c4d1bb;
   font-weight: 600;
 }
 .xi-dark-login-dropdown .el-popper__arrow::before {
-  background: #16121e !important;
-  border-color: rgba(255, 255, 255, 0.10) !important;
+  background: #303b38 !important;
+  border-color: #4b5855 !important;
 }
 </style>
 
@@ -791,15 +719,12 @@ function submitRegister() {
   width: 40px;
   height: 40px;
   border-radius: var(--xi-radius);
-  background: var(--xi-gradient);
+  background: var(--el-color-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   color: #fff;
   flex-shrink: 0;
-  box-shadow: 
-    0 3px 12px rgba(61, 139, 132, 0.30),
-    inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 .app-name {
@@ -871,6 +796,7 @@ function submitRegister() {
 /* ── Form fields ── */
 .fields {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   gap: 11px;
 }
@@ -902,19 +828,7 @@ function submitRegister() {
   }
 }
 
-.auth-card.is-register {
-  .card-header {
-    margin-bottom: 14px;
-  }
-
-  .card-heading {
-    margin-bottom: 12px;
-  }
-
-  .tab-bar {
-    margin-bottom: 12px;
-  }
-}
+.register-address-hint { font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 
 .field {
   display: flex;
@@ -922,10 +836,11 @@ function submitRegister() {
   gap: 4px;
 
   label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--el-text-color-secondary);
-    letter-spacing: 0.01em;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--el-text-color-regular);
+    overflow-wrap: anywhere;
   }
 }
 
@@ -1023,29 +938,28 @@ function submitRegister() {
   position: relative;
   display: flex;
   align-items: center;
+  box-sizing: border-box;
+  max-width: 54%;
   gap: 3px;
   padding: 0 10px;
   cursor: pointer;
   color: var(--el-text-color-secondary);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: all 0.15s;
   user-select: none;
   background: transparent;
   box-shadow: none;
 
-  &:hover {
-    background: var(--el-fill-color-light);
-    color: var(--el-text-color-primary);
-  }
-
-  span {
-    max-width: 110px;
+  > span {
+    min-width: 0;
+    max-width: 160px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  > svg { flex-shrink: 0; }
 }
 
 .hidden-select {
@@ -1121,6 +1035,14 @@ function submitRegister() {
 }
 
 /* ── Social button ── */
+.social-providers { display: flex; flex-wrap: wrap; gap: 8px; }
+.social-providers .social-btn { flex: 1 1 calc(100% / var(--provider-count) - 8px); min-width: 0; padding: 0 6px; gap: 6px; font-size: 12px; }
+.social-providers .social-btn img { flex-shrink: 0; object-fit: contain; }
+.social-providers .social-btn:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 3px; }
+@media (max-width: 360px) {
+  .social-providers { gap: 5px; }
+  .social-providers .social-btn { height: 54px; flex-direction: column; gap: 4px; padding: 5px 2px; font-size: 11px; }
+}
 .social-btn {
   width: 100%;
   height: 36px;
@@ -1168,17 +1090,17 @@ function submitRegister() {
 @keyframes spin-anim { to { transform: rotate(360deg); } }
 
 /* ── Transitions ── */
-.hd-enter-active, .hd-leave-active { transition: opacity 0.2s, transform 0.2s; }
-.hd-enter-from { opacity: 0; transform: translateY(6px); }
-.hd-leave-to   { opacity: 0; transform: translateY(-6px); }
-
-.form-enter-active { transition: opacity 0.22s ease, transform 0.22s ease; }
-.form-leave-active { transition: opacity 0.14s ease, transform 0.14s ease; }
-.form-enter-from   { opacity: 0; transform: translateX(10px); }
-.form-leave-to     { opacity: 0; transform: translateX(-10px); }
+@media (prefers-reduced-motion: no-preference) {
+  .fields { animation: reveal-fields .24s ease-out; }
+}
+@keyframes reveal-fields {
+  from { opacity: 0; overflow: clip; }
+  to { opacity: 1; overflow: clip; }
+}
 
 /* ── Bind dialog ── */
 .bind-body { display: flex; flex-direction: column; gap: 12px; }
+.oauth-bind-note { font-size: 12px; line-height: 1.7; color: var(--el-text-color-secondary); margin-bottom: 4px; }
 
 :deep(.bind-dlg) {
   .el-dialog__body { padding-top: 4px; }
@@ -1197,15 +1119,49 @@ function submitRegister() {
    ── */
 // stylelint-disable
 /* Login page templates — edit templates/*.scss to customize */
-@import './templates/gradient';
+@mixin login-sheet {
+  height: 100dvh;
+  align-items: flex-start;
+  overflow-y: auto;
+
+  // Keep the card centered independently of the footer. Scroll the whole
+  // page, including its decorative header, if the form outgrows the screen.
+  .card-wrapper {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(64px, 1fr) auto minmax(64px, 1fr);
+    justify-items: center;
+    width: 100%;
+    margin: 0;
+    padding: 0 16px;
+    // A definite height lets the upper spacer shrink independently of the footer.
+    // When the form itself is taller, expand the sheet and scroll the page.
+    height: 100%;
+    min-height: min-content;
+    max-height: none;
+    overflow: visible;
+  }
+  .auth-card { grid-row: 2; min-width: 0; }
+  .page-footer { grid-row: 3; align-self: start; margin-top: 18px; }
+  .card-wrapper :deep(.language-trigger.is-floating) { position: absolute; bottom: 14px; }
+  @media (max-width: 380px) {
+    .card-wrapper { padding-inline: 10px; }
+    .social-providers { gap: 6px; }
+    .social-providers .social-btn { gap: 4px; padding-inline: 2px; font-size: 11px; }
+  }
+}
+
 @import './templates/minimal';
-@import './templates/split';
-@import './templates/glassmorphism';
-@import './templates/aurora';
-@import './templates/geometric';
+@import './templates/refined';
+@import './templates/editorial';
+@import './templates/window';
+@import './templates/grid';
 @import './templates/envelope';
-@import './templates/terminal';
 @import './templates/passport';
+@import './templates/illustrated';
+@import './templates/fatfish';
+@import './templates/compact';
+@import './templates/scene';
 @import './templates/custom';
 
 /* Keep the registration layout compact even when a template customizes
@@ -1215,14 +1171,21 @@ function submitRegister() {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 12px;
 
-  > * { grid-column: 1 / -1; }
+  > * { grid-column: 1 / -1; min-width: 0; }
   > .field-password { grid-column: 1; }
   > .field-confirm { grid-column: 2; }
+  > .field-password, > .field-confirm { justify-content: flex-end; }
+  .reg-key-tips:empty { display: none; }
+  .register-password-feedback { margin-top: 0; }
+
+  @media (max-height: 700px) {
+    row-gap: 6px;
+  }
 }
 
 @media (max-width: 340px) {
   .login-page .register-fields {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
 
     > .field-password,
     > .field-confirm {

@@ -1,137 +1,55 @@
 import { parseHTML } from 'linkedom';
 import domainUtils from '../utils/domain-uitls';
+import { rewriteDocumentImages } from '../lib/attachment-images';
+import { emailViewer } from './email-viewer';
+import emailTextTemplate from './email-text';
 
-export default function emailHtmlTemplate(html, domain) {
+const presentation = new Set([
+	'class', 'id', 'style', 'title', 'alt', 'width', 'height', 'align', 'valign', 'dir', 'lang',
+	'color', 'bgcolor', 'face', 'size', 'border', 'cellpadding', 'cellspacing', 'colspan', 'rowspan',
+	'hidden', 'role', 'aria-label', 'aria-hidden', 'nowrap', 'start', 'type',
+]);
 
-	const { document } = parseHTML(html);
-	document.querySelectorAll('script').forEach(script => script.remove());
-	html = document.toString();
-	html = html.replace(/{{domain}}/g, domainUtils.toOssDomain(domain) + '/');
+function safeUrl(value, image) {
+	if (image && /^data:image\/(?:png|gif|jpe?g|webp|avif);base64,/i.test(value)) return true;
+	try {
+		const { protocol } = new URL(value);
+		return protocol === 'https:' || protocol === 'http:' || (!image && protocol === 'mailto:');
+	} catch {
+		return false;
+	}
+}
 
-	return `<!DOCTYPE html>
-<html lang='en' >
-<head>
-    <meta charset='UTF-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-    <style>
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            background: #FFF;
-        }
-
-        .content-box {
-        		padding: 15px 10px;
-            width: 100%;
-            height: 100%;
-            overflow: auto; /* 改为 auto 允许滚动 */
-            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        }
-
-        .content-html {
-            width: 100%;
-            height: 100%;
-        }
-    </style>
-</head>
-<body>
-    <div class='content-box'>
-        <div id='container' class='content-html'></div>
-    </div>
-
-    <script>
-
-        function renderHTML(html) {
-            const container = document.getElementById('container');
-            const shadowRoot = container.attachShadow({ mode: 'open' });
-
-            // 提取 <body> 的 style 属性
-            const bodyStyleRegex = /<body[^>]*style="([^"]*)"[^>]*>/i;
-            const bodyStyleMatch = html.match(bodyStyleRegex);
-            const bodyStyle = bodyStyleMatch ? bodyStyleMatch[1] : '';
-
-            // 移除 <body> 标签
-            const cleanedHtml = html.replace(/<\\/?body[^>]*>/gi, '');
-
-            // 渲染内容
-            shadowRoot.innerHTML = \`
-                <style>
-                    :host {
-                        all: initial;
-                        width: 100%;
-                        height: 100%;
-                        font-family: Inter, -apple-system, BlinkMacSystemFont,
-                                    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-                        font-size: 14px;
-                        line-height: 1.5;
-                        color: #13181D;
-                        word-break: break-word;
-                        overflow: auto; /* 添加滚动 */
-                    }
-
-                    h1, h2, h3, h4 {
-                        font-size: 18px;
-                        font-weight: 700;
-                    }
-
-                    p {
-                        margin: 0;
-                    }
-
-                    a {
-                        text-decoration: none;
-                        color: #0E70DF;
-                    }
-
-                    .shadow-content {
-                        background: #FFFFFF;
-                        width: fit-content;
-                        height: fit-content;
-                        min-width: 100%;
-                        \${bodyStyle ? bodyStyle : ''} /* 注入 body 的 style */
-                    }
-
-                    img:not(table img) {
-                        max-width: 100% !important;
-                        height: auto !important;
-                    }
-                </style>
-                <div class="shadow-content">
-                    \${cleanedHtml}
-                </div>
-            \`;
-
-            // 自动缩放
-            autoScale(shadowRoot, container);
-        }
-
-        function autoScale(shadowRoot, container) {
-
-            if (!shadowRoot || !container) return;
-
-            const parent = container;
-            const shadowContent = shadowRoot.querySelector('.shadow-content');
-
-            if (!shadowContent) return;
-
-            const parentWidth = parent.offsetWidth;
-            const childWidth = shadowContent.scrollWidth;
-
-            if (childWidth === 0) return;
-
-            const scale = parentWidth / childWidth;
-
-            const hostElement = shadowRoot.host;
-            hostElement.style.zoom = scale;
-        }
-
-        // 使用示例
-        const exampleHtml = \`${html}\`;
-
-        // 渲染HTML
-        renderHTML(exampleHtml);
-    </script>
-</body>
-</html>`
+export default function emailHtmlTemplate(html, domain, urls) {
+	// Strip active content before the separate sandbox and CSP enforced by emailViewer.
+	try {
+		const { document } = parseHTML(String(html || ''));
+		for (const node of document.querySelectorAll('script,iframe,frame,frameset,object,embed,applet,meta,base,link,svg,math,template,noscript,input,button,select,textarea')) {
+			node.remove();
+		}
+		rewriteDocumentImages(document, urls);
+		const base = domainUtils.toOssDomain(domain);
+		for (const node of document.querySelectorAll('*')) {
+			const image = node.localName === 'img';
+			const link = node.localName === 'a';
+			for (const { name, value } of Array.from(node.attributes)) {
+				if (presentation.has(name)) continue;
+				if ((image && name === 'src') || (link && name === 'href')) {
+					const url = base ? value.replace(/^{{domain}}/, () => base + '/') : value;
+					if (safeUrl(url, image)) {
+						node.setAttribute(name, url);
+						continue;
+					}
+				}
+				node.removeAttribute(name);
+			}
+			if (link && node.hasAttribute('href')) {
+				node.setAttribute('target', '_blank');
+				node.setAttribute('rel', 'noopener noreferrer');
+			}
+		}
+		return emailViewer(document.toString());
+	} catch {
+		return emailTextTemplate(html);
+	}
 }

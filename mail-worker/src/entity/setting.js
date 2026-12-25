@@ -1,4 +1,5 @@
 import { sqliteTable, text, integer} from 'drizzle-orm/sqlite-core';
+import { DEFAULT_AI_MODEL } from '../const/ai-models';
 export const setting = sqliteTable('setting', {
 	register: integer('register').default(0).notNull(),
 	receive: integer('receive').default(0).notNull(),
@@ -25,6 +26,8 @@ export const setting = sqliteTable('setting', {
 	ruleType: integer('rule_type').default(0).notNull(),
 	loginOpacity: integer('login_opacity').default(0.88),
 	resendTokens: text('resend_tokens').default("{}").notNull(),
+	queenTokens: text('queen_tokens').default("{}").notNull(),
+	sendProviders: text('send_providers').default("{}").notNull(),
 	noticeTitle: text('notice_title').default('').notNull(),
 	noticeContent: text('notice_content').default('').notNull(),
 	noticeType: text('notice_type').default('').notNull(),
@@ -41,6 +44,8 @@ export const setting = sqliteTable('setting', {
 	s3AccessKey: text('s3_access_key').default('').notNull(),
 	s3SecretKey: text('s3_secret_key').default('').notNull(),
 	forcePathStyle: integer('force_path_style').default(1).notNull(),
+	s3Prefix: text('s3_prefix').default('').notNull(),
+	attachmentStorage: text('attachment_storage').default('auto').notNull(),
 	customDomain: text('custom_domain').default('').notNull(),
 	tgMsgFrom: text('tg_msg_from').default('only-name').notNull(),
 	tgMsgTo: text('tg_msg_to').default('show').notNull(),
@@ -56,7 +61,6 @@ export const setting = sqliteTable('setting', {
 	senderFilterMode: integer('sender_filter_mode').default(0).notNull(),
 	senderDomainWhitelist: text('sender_domain_whitelist').default('').notNull(),
 	regKeyHint: text('reg_key_hint').default('').notNull(),
-	regKeyHintEn: text('reg_key_hint_en').default('').notNull(),
 	regKeyLink: text('reg_key_link').default('').notNull(),
 	managedDomains: text('managed_domains').default('').notNull(),
 	colorTheme: text('color_theme').default('indigo').notNull(),
@@ -67,7 +71,7 @@ export const setting = sqliteTable('setting', {
 	syncDelete: integer('sync_delete').default(1).notNull(),
 	aiCode: integer('ai_code').default(0).notNull(),
 	aiCodeFilter: text('ai_code_filter').default('').notNull(),
-	aiModel: text('ai_model').default('@cf/meta/llama-3.1-8b-instruct-fast').notNull(),
+	aiModel: text('ai_model').default(DEFAULT_AI_MODEL).notNull(),
 	newEmailNotify: integer('new_email_notify').default(0).notNull()
 });
 export default setting

@@ -1,6 +1,7 @@
+import { inList, insertRows } from '../lib/d1-list';
 import role from '../entity/role';
 import orm from '../entity/orm';
-import { eq, asc, inArray, and } from 'drizzle-orm';
+import { eq, asc, and } from 'drizzle-orm';
 import BizError from '../error/biz-error';
 import rolePerm from '../entity/role-perm';
 import perm from '../entity/perm';
@@ -10,6 +11,12 @@ import user from '../entity/user';
 import verifyUtils from '../utils/verify-utils';
 import { t } from '../i18n/i18n.js';
 import emailUtils from '../utils/email-utils';
+import { allowsRoleDomain, readRoleDomainPolicy, writeRoleDomainPolicy } from './role-domain-policy';
+
+function encodeDomains(params) {
+	try { return writeRoleDomainPolicy(params.availDomain, params.availDomainMode); }
+	catch { throw new BizError(t('invalidRoleDomains'), 400); }
+}
 
 const roleService = {
 
@@ -31,9 +38,10 @@ const roleService = {
 
 		banEmail = banEmail.join(',');
 
-		availDomain = availDomain.join(',');
+		availDomain = encodeDomains(params);
+		const { availDomainMode, ...values } = params;
 
-		roleRow = await orm(c).insert(role).values({...params, banEmail, availDomain, userId}).returning().get();
+		roleRow = await orm(c).insert(role).values({...values, banEmail, availDomain, userId}).returning().get();
 
 		if (permIds.length === 0) {
 			return;
@@ -41,7 +49,7 @@ const roleService = {
 
 		const rolePermList = permIds.map(permId => ({ permId, roleId: roleRow.roleId }));
 
-		await orm(c).insert(rolePerm).values(rolePermList).run();
+		await insertRows(orm(c), rolePerm, rolePermList);
 
 
 	},
@@ -55,7 +63,9 @@ const roleService = {
 
 		roleList.forEach(role => {
 			role.banEmail = role.banEmail.split(",").filter(item => item !== "");
-			role.availDomain = role.availDomain.split(",").filter(item => item !== "");
+			const policy = readRoleDomainPolicy(role.availDomain);
+			role.availDomain = policy.domains;
+			role.availDomainMode = policy.mode;
 			role.permIds = permList.filter(perm => perm.roleId === role.roleId).map(perm => perm.permId);
 		});
 
@@ -80,14 +90,15 @@ const roleService = {
 
 		banEmail = banEmail.join(',')
 
-		availDomain = availDomain.join(',')
+		availDomain = encodeDomains(params);
+		const { availDomainMode, ...values } = params;
 
-		await orm(c).update(role).set({...params, banEmail, availDomain}).where(eq(role.roleId, roleId)).run();
+		await orm(c).update(role).set({...values, banEmail, availDomain}).where(eq(role.roleId, roleId)).run();
 		await orm(c).delete(rolePerm).where(eq(rolePerm.roleId, roleId)).run();
 
 		if (permIds.length > 0) {
 			const rolePermList = permIds.map(permId => ({ permId, roleId: roleId }));
-			await orm(c).insert(rolePerm).values(rolePermList).run();
+			await insertRows(orm(c), rolePerm, rolePermList);
 		}
 
 	},
@@ -140,7 +151,7 @@ const roleService = {
 		return orm(c).select({ roleId: role.roleId, sendType: role.sendType, sendCount: role.sendCount }).from(perm)
 			.leftJoin(rolePerm, eq(perm.permId, rolePerm.permId))
 			.leftJoin(role, eq(role.roleId, rolePerm.roleId))
-			.where(and(eq(perm.permKey, permKey), inArray(role.roleId, types))).all();
+			.where(and(eq(perm.permKey, permKey), inList(role.roleId, types))).all();
 	},
 
 	selectByIdsAndSendType(c, permKey, sendType) {
@@ -154,22 +165,13 @@ const roleService = {
 		return orm(c).select(role).from(user).leftJoin(role, eq(role.roleId, user.type)).where(eq(user.userId, userId)).get();
 	},
 
+	// 主邮箱（注册/激活时使用的邮箱）不受角色域名限制，只用于收件
+	isPrimaryEmail(userEmail, email) {
+		return !!userEmail && !!email && userEmail.toLowerCase() === email.toLowerCase();
+	},
+
 	hasAvailDomainPerm(availDomain, email) {
-
-		availDomain = availDomain.split(',').filter(item => item !== '');
-
-		if (availDomain.length === 0) {
-			return true
-		}
-
-		const availIndex = availDomain.findIndex(item => {
-			const domain = emailUtils.getDomain(email.toLowerCase());
-			const availDomainItem = item.toLowerCase();
-			console.log(domain,availDomainItem)
-			return domain === availDomainItem
-		})
-
-		return availIndex > -1
+		return allowsRoleDomain(availDomain, email);
 	},
 
 	selectByName(c, roleName) {
@@ -178,11 +180,11 @@ const roleService = {
 
 	selectByUserIds(c, userIds) {
 
-		if (!userIds && userIds.length === 0) {
+		if (!userIds || userIds.length === 0) {
 			return [];
 		}
 
-		return orm(c).select({ ...role, userId: user.userId }).from(user).leftJoin(role, eq(role.roleId, user.type)).where(inArray(user.userId, userIds)).all();
+		return orm(c).select({ ...role, userId: user.userId, userEmail: user.email }).from(user).leftJoin(role, eq(role.roleId, user.type)).where(inList(user.userId, userIds)).all();
 
 	},
 

@@ -1,8 +1,14 @@
 import http from '@/axios/index.js'
 
-export function accountList(accountId, size, lastSort) {
-    return http.get('/account/list', {params: {accountId, size, lastSort}});
+export function accountList(accountId, size, lastSort, folderId, folderPosition) {
+    const params = {accountId, size, lastSort};
+    if (folderId >= 0) Object.assign(params,{folderId,folderPosition});
+    return http.get('/account/list', {params});
 }
+
+export const listFolders = () => http.get('/account/folders');
+export const folderCandidates = (folderId, after) => http.get('/account/folders', {params:{candidates:1,folderId,after}});
+export const updateFolders = data => http.post('/account/folders', data);
 
 export function accountAdd(email,token) {
     return http.post('/account/add', {email,token})

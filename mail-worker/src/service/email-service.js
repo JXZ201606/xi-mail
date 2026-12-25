@@ -1,15 +1,22 @@
+import { inList } from '../lib/d1-list';
 import orm from '../entity/orm';
 import email from '../entity/email';
-import { emailBriefColumns } from '../lib/email-list-columns';
+import { emailBriefColumns, applyMailPreviews } from '../lib/email-list-columns';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
-import { and, desc, eq, gt, inArray, notInArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
+import { and, desc, eq, gt, lt, count, asc, sql, ne, or, lte, gte } from 'drizzle-orm';
 import { star } from '../entity/star';
 import settingService from './setting-service';
 import accountService from './account-service';
 import BizError from '../error/biz-error';
 import emailUtils from '../utils/email-utils';
+import verifyUtils from '../utils/verify-utils';
 import { Resend } from 'resend';
 import attService from './att-service';
+import attachmentAccess from './attachment-access-service';
+import {rewriteAttachmentImages} from './attachment-access-service';
+import outboundImage from './outbound-image-service';
+import attachmentPolicyService from './attachment-policy-service';
+import {readCleanupPolicy} from './cleanup-policy';
 import { parseHTML } from 'linkedom';
 import userService from './user-service';
 import roleService from './role-service';
@@ -22,14 +29,34 @@ import account from "../entity/account";
 import { att } from '../entity/att';
 import telegramService from './telegram-service';
 import permService from './perm-service';
+import subWorkerService from './sub-worker-service';
+import queenSmtpService from './queen-smtp-service';
+import sendflareService from './sendflare-service';
+import domainUtils from '../utils/domain-uitls';
+import { hasAdminMailSearch, mailFilterConditions, personalMailConditions } from './mail-filter-service';
+import { ensureMailIndexes } from './mail-index-service';
+import starSchemaService from './star-schema-service';
+
+// QueenSMTP 的消息 id 存在 resend_email_id 字段，加前缀区分来源，避免和 Resend 的状态回调混淆
+const QUEEN_ID_PREFIX = 'queensmtp:';
+
+// Check mailbox availability only for unassigned deliveries. Old mail keeps its original delivery status.
+const adminMailColumns = {
+	...emailBriefColumns, userEmail: user.email,
+	canCreateMailbox: sql`CASE WHEN ${email.status} = ${emailConst.status.NOONE}
+		AND ${email.type} = 0 AND ${email.userId} = 0 AND ${email.accountId} = 0 AND ${email.isDel} = 0
+		THEN NOT EXISTS (SELECT 1 FROM account a WHERE a.email = ${email.toEmail} COLLATE NOCASE AND a.is_del=0)
+		ELSE 0 END`.mapWith(Boolean),
+};
 
 const emailService = {
 
 	async list(c, params, userId) {
+		await ensureMailIndexes(c);
 
 		let { emailId, type, accountId, size, timeSort, allReceive } = params;
 
-		size = Number(size);
+		size = Math.min(50, Math.max(1, Math.floor(Number(size) || 20)));
 		emailId = Number(emailId);
 		timeSort = Number(timeSort);
 		accountId = Number(accountId);
@@ -38,6 +65,8 @@ const emailService = {
 		if (size > 50) {
 			size = 50;
 		}
+
+		const firstPage = !emailId;
 
 		if (!emailId) {
 
@@ -49,11 +78,19 @@ const emailService = {
 
 		}
 
-		if (isNaN(allReceive)) {
-			let accountRow = await accountService.selectById(c, accountId);
-			allReceive = accountRow.allReceive;
+		if (accountId > 0) {
+			const accountRow = await accountService.selectOwnedById(c, accountId, userId);
+			if (!accountRow) return { list: [], total: 0, latestEmail: { emailId: 0, accountId, userId } };
+			if (isNaN(allReceive)) allReceive = accountRow.allReceive;
+		} else if (isNaN(allReceive)) allReceive = 1;
+
+		if (firstPage && Number(type) === emailConst.type.RECEIVE) {
+			await subWorkerService.syncAll(c);
 		}
 
+		await starSchemaService.ensure(c);
+		const filters = personalMailConditions(c, { ...params, type, accountId, allReceive }, userId);
+		const skipStats = emailId !== 9999999999 && !firstPage && (params.skipStats === '1' || params.skipStats === true);
 		const query = orm(c)
 			.select({
 				...emailBriefColumns,
@@ -72,11 +109,8 @@ const emailService = {
 			)
 			.where(
 				and(
-					allReceive ? eq(1,1) : eq(email.accountId, accountId),
-					eq(email.userId, userId),
+					...filters,
 					timeSort ? gt(email.emailId, emailId) : lt(email.emailId, emailId),
-					eq(email.type, type),
-					eq(email.isDel, isDel.NORMAL),
 					eq(account.isDel, isDel.NORMAL)
 				)
 			);
@@ -87,47 +121,35 @@ const emailService = {
 			query.orderBy(desc(email.emailId));
 		}
 
-		const listQuery = query.limit(size).all();
+		const list = await query.limit(size).all();
 
-		const totalQuery = orm(c).select({ total: count() }).from(email)
+		const totalRow = skipStats ? null : await orm(c).select({ total: count() }).from(email)
 			.innerJoin(
 				account,
 				eq(account.accountId, email.accountId)
 			)
 			.where(
 				and(
-					allReceive ? eq(1,1) : eq(email.accountId, accountId),
-					eq(email.userId, userId),
-					eq(email.type, type),
-					eq(email.isDel, isDel.NORMAL),
+					...filters,
 					eq(account.isDel, isDel.NORMAL)
 				)
 		).get();
 
-		const latestEmailQuery = orm(c).select({
+		let latestEmail = skipStats ? null : await orm(c).select({
 			emailId: email.emailId,
 			accountId: email.accountId,
 			userId: email.userId
-		}).from(email).where(
+		}).from(email).innerJoin(account, eq(account.accountId,email.accountId)).where(
 			and(
-				allReceive ? eq(1,1) : eq(email.accountId, accountId),
-				eq(email.userId, userId),
-				eq(email.type, type),
-				eq(email.isDel, isDel.NORMAL)
+				...filters, eq(account.isDel,0)
 			))
 			.orderBy(desc(email.emailId)).limit(1).get();
 
-		let [list, totalRow, latestEmail] = await Promise.all([listQuery, totalQuery, latestEmailQuery]);
-
-		list = list.map(item => ({
-			...item,
-			isStar: item.starId != null ? 1 : 0
-		}));
-
+		for (const item of list) item.isStar = item.starId != null ? 1 : 0;
 
 		await this.emailAddAtt(c, list);
 
-		if (!latestEmail) {
+		if (!latestEmail && !skipStats) {
 			latestEmail = {
 				emailId: 0,
 				accountId: accountId,
@@ -135,7 +157,7 @@ const emailService = {
 			}
 		}
 
-		return { list, total: totalRow.total, latestEmail };
+		return { list, total: totalRow?.total ?? null, latestEmail };
 	},
 
 	async delete(c, params, userId) {
@@ -145,7 +167,7 @@ const emailService = {
 
 		if (syncDelete === settingConst.syncDelete.OPEN) {
 			const ownedRows = await orm(c).select({ emailId: email.emailId }).from(email)
-				.where(and(eq(email.userId, userId), inArray(email.emailId, emailIdList)))
+				.where(and(eq(email.userId, userId), inList(email.emailId, emailIdList)))
 				.all();
 			const ownedIds = ownedRows.map(row => row.emailId);
 			if (ownedIds.length) {
@@ -157,13 +179,40 @@ const emailService = {
 		await orm(c).update(email).set({ isDel: isDel.DELETE }).where(
 			and(
 				eq(email.userId, userId),
-				inArray(email.emailId, emailIdList)))
+				inList(email.emailId, emailIdList)))
 			.run();
 	},
 
 	receive(c, params, cidAttList, r2domain) {
 		params.content = this.imgReplace(params.content, cidAttList, r2domain)
 		return orm(c).insert(email).values({ ...params }).returning().get();
+	},
+
+	// 选择域名的发件服务：按「发件服务」设置优先，未设置时 Resend 优先，保持旧行为
+	resolveSendProvider(setting, domain, hasAttachments, emailBinding) {
+		const resendToken = setting.resendTokens?.[domain];
+		const queenToken = setting.queenTokens?.[domain];
+		const flareToken = setting.sendflareTokens?.[domain];
+		const preferred = setting.sendProviders?.[domain];
+
+		const resend = resendToken ? { type: 'resend', token: resendToken } : null;
+		const queen = queenToken ? { type: 'queensmtp', token: queenToken } : null;
+		const flare = flareToken ? { type: 'sendflare', token: flareToken } : null;
+		const cloudflare = preferred === 'cloudflare'
+			? (typeof emailBinding?.send === 'function' ? { type: 'cloudflare' } : null)
+			: null;
+
+		if (preferred === 'cloudflare' && !cloudflare) throw new BizError(t('cloudflareEmailNotConfigured'), 503);
+
+		let provider = ({ resend, queensmtp: queen, sendflare: flare, cloudflare })[preferred] || resend || queen || flare;
+
+		//QueenSMTP 不支持附件，有附件时换用 Resend
+		if (provider?.type === 'queensmtp' && hasAttachments) {
+			if (!resend) throw new BizError(t('queenNoAttachment'));
+			provider = resend;
+		}
+
+		return provider;
 	},
 
 	//邮件发送
@@ -175,20 +224,53 @@ const emailService = {
 			sendType, //发件类型
 			emailId, //邮件id，如果是回复邮件会带
 			receiveEmail, //收件人邮箱
+			cc,
+			bcc,
 			text, //邮件纯文本
 			content, //邮件内容
 			subject, //邮件标题
 			attachments //附件
 		} = params;
 
-		const { resendTokens, r2Domain, send, domainList } = await settingService.query(c);
+		const recipientGroups = [];
+		const seenRecipients = new Set();
+		for (const [field, value] of [['receiveEmail', receiveEmail], ['cc', cc], ['bcc', bcc]]) {
+			if (value == null && field !== 'receiveEmail') {
+				recipientGroups.push([]);
+				continue;
+			}
+			if (!Array.isArray(value) || value.length > 100) throw new BizError(t('invalidRecipient'), 400);
+			const normalized = [];
+			for (const address of value) {
+				if (typeof address !== 'string' || address.length > 320) throw new BizError(t('invalidRecipient'), 400);
+				const trimmed = address.trim();
+				if (!verifyUtils.isEmail(trimmed)) throw new BizError(t('invalidRecipient'), 400);
+				const key = trimmed.toLowerCase();
+				if (!seenRecipients.has(key)) {
+					seenRecipients.add(key);
+					normalized.push(trimmed);
+				}
+			}
+			recipientGroups.push(normalized);
+		}
+		[receiveEmail, cc, bcc] = recipientGroups;
+		if (!receiveEmail.length) throw new BizError(t('emptyRecipientMsg'), 400);
+		if (receiveEmail.length + cc.length + bcc.length > 100) throw new BizError(t('invalidRecipient'), 400);
+		const allRecipients = [...receiveEmail, ...cc, ...bcc];
 
-		let { imageDataList, html } = await attService.toImageUrlHtml(c, content);
+		const setting = await settingService.query(c);
+		const { r2Domain, send, domainList } = setting;
 
 		//判断是否关闭发件功能
 		if (send === settingConst.send.CLOSE) {
 			throw new BizError(t('disabledSend'), 403);
 		}
+		const accountRow = await accountService.selectOwnedById(c, accountId, userId);
+		if (!accountRow) throw new BizError(t('senderAccountNotExist'));
+		const domain = emailUtils.getDomain(accountRow.email);
+		if (!domainList.includes('@' + domain)) throw new BizError(t('noDomainPermSend'), 403);
+
+		let { imageDataList, html } = await attService.toImageUrlHtml(c, content);
 
 		//数量校验必须在发件之前，否则邮件已经发出去了才报错
 		if (imageDataList.length > 10) {
@@ -198,12 +280,13 @@ const emailService = {
 		if (attachments?.length > 10) {
 			throw new BizError(t('attLimit'));
 		}
+		await attachmentPolicyService.assertAllowed(c, [...imageDataList, ...(Array.isArray(attachments) ? attachments : [])]);
 
 		const userRow = await userService.selectById(c, userId);
 		const roleRow = await roleService.selectById(c, userRow.type);
 
 		//判断接收方是不是全部为站内邮箱
-		const allInternal = receiveEmail.every(email => {
+		const allInternal = allRecipients.every(email => {
 			const domain = '@' + emailUtils.getDomain(email);
 			return domainList.includes(domain);
 		});
@@ -230,21 +313,11 @@ const emailService = {
 				if (roleRow.sendType === 'count') throw new BizError(t('totalSendLimit'), 403);
 			}
 
-			if (userRow.sendCount + receiveEmail.length > roleRow.sendCount) {
+			if (userRow.sendCount + allRecipients.length > roleRow.sendCount) {
 				if (roleRow.sendType === 'day') throw new BizError(t('daySendLack'), 403);
 				if (roleRow.sendType === 'count') throw new BizError(t('totalSendLack'), 403);
 			}
 
-		}
-
-		const accountRow = await accountService.selectById(c, accountId);
-
-		if (!accountRow) {
-			throw new BizError(t('senderAccountNotExist'));
-		}
-
-		if (accountRow.userId !== userId) {
-			throw new BizError(t('sendEmailNotCurUser'));
 		}
 
 		if (c.env.admin !== userRow.email) {
@@ -255,15 +328,21 @@ const emailService = {
 
 		}
 
-		const domain = emailUtils.getDomain(accountRow.email);
-		const resendToken = resendTokens[domain];
+		const provider = allInternal ? null : this.resolveSendProvider(setting, domain, attachments?.length > 0, c.env.EMAIL);
+		if (provider?.type === 'cloudflare' && allRecipients.length > 50) {
+			throw new BizError(t('cloudflareEmailRecipientLimit'), 400);
+		}
+		if (provider?.type === 'queensmtp' && (cc.length || bcc.length)) {
+			throw new BizError(t('queenNoCcBcc'), 400);
+		}
 
-		//如果接收方存在站外邮箱，又没有resend token
-		if (!resendToken && !allInternal) {
+		//如果接收方存在站外邮箱，又没有可用的发件服务
+		if (!provider && !allInternal) {
 			throw new BizError(t('noResendToken'));
 		}
 
 		//没有发件人名字自动截取
+		name = typeof name === 'string' ? name.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
 		if (!name) {
 			name = emailUtils.getName(accountRow.email);
 		}
@@ -284,15 +363,76 @@ const emailService = {
 		}
 
 		let resendResult = {};
+		let providerMessage = null;
 
-		//存在站外时邮箱全部由resend发送
-		if (!allInternal) {
+		//存在站外时邮箱全部交给该域名的发件服务
+		if (!allInternal && provider.type === 'queensmtp') {
 
-			const resend = new Resend(resendToken);
+			//QueenSMTP 不支持 cid 内嵌图片，正文图片换成可公开访问的地址（图片在发件后写入存储，收件人打开时已可访问）
+			const baseUrl = domainUtils.toOssDomain(r2Domain) || new URL(c.req.url).origin;
+			const outgoingUrls={};
+			for (const image of imageDataList) outgoingUrls[image.key]=await outboundImage.issue(c,image.key,userId);
+			const queenHtml = rewriteAttachmentImages(this.imgReplace(html, imageDataList, r2Domain),outgoingUrls).replace(/{{domain}}/g, baseUrl + '/');
+
+			const { ids, failed } = await queenSmtpService.send(provider.token, {
+				from: accountRow.email,
+				fromName: name,
+				to: receiveEmail,
+				cc,
+				bcc,
+				subject,
+				html: queenHtml,
+				text,
+				inReplyTo: sendType === 'reply' ? emailRow.messageId : null,
+			});
+
+			resendResult = { data: { id: QUEEN_ID_PREFIX + ids[0] } };
+
+			if (failed.length > 0) {
+				providerMessage = 'QueenSMTP: ' + failed.map(item => `${item.to} ${item.error}`).join('; ');
+			}
+
+		} else if (!allInternal && provider.type === 'sendflare') {
+			const id = await sendflareService.send(provider.token, {
+				from: accountRow.email, to: receiveEmail, subject, html, text,
+				cc, bcc,
+				attachments: [...imageDataList, ...attachments],
+				inReplyTo: sendType === 'reply' ? emailRow.messageId : null,
+			});
+			resendResult = { data: { id: 'sendflare:' + id } };
+		} else if (!allInternal && provider.type === 'cloudflare') {
+			try {
+				const result = await c.env.EMAIL.send({
+					from: { email: accountRow.email, name },
+					to: receiveEmail,
+					...(cc.length ? { cc } : {}),
+					...(bcc.length ? { bcc } : {}),
+					subject,
+					text,
+					html,
+					attachments: [...imageDataList, ...attachments].map(item => ({
+						content: item.content,
+						filename: item.filename,
+						type: item.mimeType || item.contentType || item.type || 'application/octet-stream',
+						disposition: item.contentId ? 'inline' : 'attachment',
+						...(item.contentId ? { contentId: item.contentId } : {}),
+					})),
+				});
+				if (!result?.messageId) throw new Error('Email Service did not return a message ID');
+				resendResult = { data: { id: 'cloudflare:' + result.messageId } };
+			} catch (error) {
+				console.error('Cloudflare Email send failed', error?.code || 'unknown');
+				throw new BizError(t('cloudflareEmailSendFailed', { message: error?.message || '' }), 502);
+			}
+		} else if (!allInternal) {
+
+			const resend = new Resend(provider.token);
 
 			const sendForm = {
-				from: `${name} <${accountRow.email}>`,
+				from: `"${name.replace(/["\\]/g, '\\$&')}" <${accountRow.email}>`,
 				to: [...receiveEmail],
+				...(cc.length ? { cc: [...cc] } : {}),
+				...(bcc.length ? { bcc: [...bcc] } : {}),
 				subject: subject,
 				text: text,
 				html: html,
@@ -334,6 +474,9 @@ const emailService = {
 		emailData.type = emailConst.type.SEND;
 		emailData.userId = userId;
 		emailData.resendEmailId = data?.id;
+		if (providerMessage) {
+			emailData.message = providerMessage;
+		}
 
 		const recipient = [];
 
@@ -342,6 +485,8 @@ const emailService = {
 		});
 
 		emailData.recipient = JSON.stringify(recipient);
+		emailData.cc = JSON.stringify(cc);
+		emailData.bcc = JSON.stringify(bcc);
 
 		if (sendType === 'reply') {
 			emailData.inReplyTo = emailRow.messageId;
@@ -350,7 +495,7 @@ const emailService = {
 
 		//如果权限有发送次数增加用户发送次数
 		if (roleRow.sendCount && roleRow.sendType !== 'internal') {
-			await userService.incrUserSendCount(c, receiveEmail.length, userId);
+			await userService.incrUserSendCount(c, allRecipients.length, userId);
 		}
 
 		//保存到数据库并返回结果
@@ -371,7 +516,7 @@ const emailService = {
 
 		//如果全是站内接收方，直接写入数据库
 		if (allInternal) {
-			await this.HandleOnSiteEmail(c, receiveEmail, emailResult, attList);
+			await this.HandleOnSiteEmail(c, allRecipients, emailResult, attList);
 		}
 
 		const dateStr = dayjs().format('YYYY-MM-DD');
@@ -379,9 +524,9 @@ const emailService = {
 
 		//记录每天发件次数统计
 		if (!daySendTotal) {
-			await c.env.kv.put(kvConst.SEND_DAY_COUNT + dateStr, JSON.stringify(receiveEmail.length), { expirationTtl: 60 * 60 * 24 });
+			await c.env.kv.put(kvConst.SEND_DAY_COUNT + dateStr, JSON.stringify(allRecipients.length), { expirationTtl: 60 * 60 * 24 });
 		} else  {
-			daySendTotal = Number(daySendTotal) + receiveEmail.length
+			daySendTotal = Number(daySendTotal) + allRecipients.length
 			await c.env.kv.put(kvConst.SEND_DAY_COUNT + dateStr, JSON.stringify(daySendTotal), { expirationTtl: 60 * 60 * 24 });
 		}
 
@@ -394,7 +539,7 @@ const emailService = {
 		const { noRecipient  } = await settingService.query(c);
 
 		//查询所有收件人账号信息
-		let accountList = await orm(c).select().from(account).where(inArray(account.email, receiveEmail)).all();
+		let accountList = await orm(c).select().from(account).where(inList(account.email, receiveEmail)).all();
 
 		//查询所有收件人权限身份
 		const userIds = accountList.map(accountRow => accountRow.userId);
@@ -411,6 +556,8 @@ const emailService = {
 			emailValues.type = emailConst.type.RECEIVE;
 			emailValues.toEmail = email;
 			emailValues.toName = emailUtils.getName(email);
+			// Blind-copy addresses belong only to the sender's Sent item.
+			emailValues.bcc = '[]';
 			emailValues.emailId = null;
 
 			const accountRow = accountList.find(accountRow => accountRow.email === email);
@@ -426,12 +573,12 @@ const emailService = {
 
 				const roleRow = roleList.find(roleRow => roleRow.userId === accountRow.userId);
 
-				let { banEmail, availDomain } = roleRow;
+				let { banEmail, availDomain, userEmail } = roleRow;
 
 				//如果收件人没有这个域名的使用权限和有邮件拦截，就把邮件改为拒收状态
 				if (email !== c.env.admin) {
 
-					if (!roleService.hasAvailDomainPerm(availDomain, email)) {
+					if (!roleService.isPrimaryEmail(userEmail, accountRow.email) && !roleService.hasAvailDomainPerm(availDomain, email)) {
 						emailValues.status = emailConst.status.BOUNCED;
 						emailValues.message = `The recipient <${email}> is not authorized to use this domain.`;
 					} else if(roleService.isBanEmail(banEmail, sendEmailData.sendEmail)) {
@@ -551,44 +698,45 @@ const emailService = {
 	// 懒加载正文：列表只返回摘要，打开邮件时再取全文
 	async content(c, params, userId) {
 		const emailId = Number(params.emailId);
+		const currentUser = c.get('user');
+		let canViewAll = currentUser?.email === c.env.admin;
+		if (!canViewAll) {
+			const keys = await permService.userPermKeys(c, userId);
+			canViewAll = keys.includes('all-email:query') || keys.includes('*');
+		}
 
 		const emailRow = await orm(c).select({
 			emailId: email.emailId,
 			userId: email.userId,
 			content: email.content,
 			text: email.text
-		}).from(email).where(eq(email.emailId, emailId)).get();
+		}).from(email).where(and(eq(email.emailId, emailId), canViewAll ? sql`1 = 1` : eq(email.userId, userId))).get();
 
 		if (!emailRow) {
 			throw new BizError(t('unauthorized'), 404);
 		}
 
-		// 非本人邮件需要管理员或全部邮件查看权限
-		if (emailRow.userId !== userId) {
-			const userRow = c.get('user');
-			if (userRow?.email !== c.env.admin) {
-				const permKeys = await permService.userPermKeys(c, userId);
-				if (!permKeys.includes('all-email:query')) {
-					throw new BizError(t('unauthorized'), 403);
-				}
-			}
-		}
-
 		return {
 			emailId: emailRow.emailId,
 			content: emailRow.content,
-			text: emailRow.text
+			text: emailRow.text,
+			...await attachmentAccess.prepare(c,emailRow,userId),
 		};
 	},
 
 	async latest(c, params, userId) {
+		await ensureMailIndexes(c);
 		let { emailId, accountId, allReceive } = params;
 		allReceive = Number(allReceive);
+		const accountRow = await accountService.selectOwnedById(c, accountId, userId);
+		if (!accountRow) return [];
 
 		if (isNaN(allReceive)) {
-			let accountRow = await accountService.selectById(c, accountId);
 			allReceive = accountRow.allReceive;
 		}
+
+		await subWorkerService.syncAll(c);
+		const filters = personalMailConditions(c, { ...params, accountId, allReceive, type: 0 }, userId);
 
 		let list = await orm(c).select({...emailBriefColumns}).from(email)
 			.innerJoin(
@@ -598,11 +746,8 @@ const emailService = {
 			.where(
 				and(
 					gt(email.emailId, emailId),
-					eq(email.userId, userId),
-					eq(email.isDel, isDel.NORMAL),
+					...filters,
 					eq(account.isDel, isDel.NORMAL),
-					allReceive ? eq(1,1) : eq(email.accountId, accountId),
-					eq(email.type, emailConst.type.RECEIVE)
 				))
 			.orderBy(desc(email.emailId))
 			.limit(20);
@@ -617,12 +762,12 @@ const emailService = {
 		emailIds = emailIds.split(',').map(Number);
 		await attService.removeByEmailIds(c, emailIds);
 		await starService.removeByEmailIds(c, emailIds);
-		await orm(c).delete(email).where(inArray(email.emailId, emailIds)).run();
+		await orm(c).delete(email).where(inList(email.emailId, emailIds)).run();
 	},
 
 	async physicsDeleteUserIds(c, userIds) {
 		await attService.removeByUserIds(c, userIds);
-		await orm(c).delete(email).where(inArray(email.userId, userIds)).run();
+		await orm(c).delete(email).where(inList(email.userId, userIds)).run();
 	},
 
 	updateEmailStatus(c, params) {
@@ -641,7 +786,7 @@ const emailService = {
 			})
 			.from(email)
 			.where(and(
-				inArray(email.userId, userIds),
+				inList(email.userId, userIds),
 				eq(email.type, type),
 				eq(email.isDel, del),
 				ne(email.status, emailConst.status.SAVING),
@@ -651,101 +796,31 @@ const emailService = {
 	},
 
 	async allList(c, params) {
+		await ensureMailIndexes(c);
 
-		let { emailId, size, name, subject, accountEmail, userEmail, type, timeSort } = params;
+		const size = Math.min(50, Math.max(1, Math.floor(Number(params.size) || 20)));
+		const cursor = Number(params.emailId);
+		const ascending = Boolean(Number(params.timeSort));
+		const searching = hasAdminMailSearch(params);
+		const skipStats = Boolean(cursor) && (params.skipStats === '1' || params.skipStats === true);
+		const countFromPage = !cursor && searching;
+		const filters = mailFilterConditions(c, params);
+		if (!cursor && !searching) await subWorkerService.syncInBackground(c);
 
-		size = Number(size);
-
-		emailId = Number(emailId);
-		timeSort = Number(timeSort);
-
-		if (size > 50) {
-			size = 50;
-		}
-
-		if (!emailId) {
-
-			if (timeSort) {
-				emailId = 0;
-			} else {
-				emailId = 9999999999;
-			}
-
-		}
-
-		const conditions = [];
-
-		if (type === 'send') {
-			conditions.push(eq(email.type, emailConst.type.SEND));
-		}
-
-		if (type === 'receive') {
-			conditions.push(eq(email.type, emailConst.type.RECEIVE));
-		}
-
-		if (type === 'delete') {
-			conditions.push(eq(email.isDel, isDel.DELETE));
-		}
-
-		if (type === 'noone') {
-			conditions.push(eq(email.status, emailConst.status.NOONE));
-		}
-
-		if (userEmail) {
-			conditions.push(sql`${user.email} COLLATE NOCASE LIKE ${'%'+ userEmail + '%'}`);
-		}
-
-		if (accountEmail) {
-			conditions.push(
-				or(
-					sql`${email.toEmail} COLLATE NOCASE LIKE ${'%'+ accountEmail + '%'}`,
-					sql`${email.sendEmail} COLLATE NOCASE LIKE ${'%'+ accountEmail + '%'}`,
-				)
-			)
-		}
-
-		if (name) {
-			conditions.push(sql`${email.name} COLLATE NOCASE LIKE ${'%'+ name + '%'}`);
-		}
-
-		if (subject) {
-			conditions.push(sql`${email.subject} COLLATE NOCASE LIKE ${'%'+ subject + '%'}`);
-		}
-
-		conditions.push(ne(email.status, emailConst.status.SAVING));
-
-		const countConditions = [...conditions];
-
-		if (timeSort) {
-			conditions.unshift(gt(email.emailId, emailId));
-		} else {
-			conditions.unshift(lt(email.emailId, emailId));
-		}
-
-		const query = orm(c).select({ ...emailBriefColumns, userEmail: user.email })
+		const db = orm(c);
+		const cursorFilter = cursor ? (ascending ? gt(email.emailId, cursor) : lt(email.emailId, cursor)) : undefined;
+		const countQuery = db.select({ total: count() }).from(email);
+		if (params.userEmail) countQuery.leftJoin(user, eq(email.userId, user.userId));
+		const listQuery = db.select(adminMailColumns)
 			.from(email)
 			.leftJoin(user, eq(email.userId, user.userId))
-			.where(and(...conditions));
-
-		// 不按用户搜索时 count 无需 join user
-		const queryCount = userEmail
-			? orm(c).select({ total: count() })
-				.from(email)
-				.leftJoin(user, eq(email.userId, user.userId))
-				.where(and(...countConditions))
-			: orm(c).select({ total: count() })
-				.from(email)
-				.where(and(...countConditions));
-
-		if (timeSort) {
-			query.orderBy(asc(email.emailId));
-		} else {
-			query.orderBy(desc(email.emailId));
-		}
-
-		const listQuery = await query.limit(size).all();
-		const totalQuery = await queryCount.get();
-		const latestEmailQuery = await orm(c).select({
+			.where(and(cursorFilter, ...filters))
+			.orderBy(ascending ? asc(email.emailId) : desc(email.emailId))
+			.limit(countFromPage ? size + 1 : size).all();
+		const list = await listQuery;
+		let totalRow = null;
+		if (!skipStats && !countFromPage) totalRow = await countQuery.where(and(...filters)).get();
+		const latest = skipStats ? null : await db.select({
 			emailId: email.emailId,
 			accountId: email.accountId,
 			userId: email.userId
@@ -755,33 +830,34 @@ const emailService = {
 				ne(email.status, emailConst.status.SAVING)
 			))
 			.orderBy(desc(email.emailId)).limit(1).get();
-
-		let [list, totalRow, latestEmail] = await Promise.all([listQuery, totalQuery, latestEmailQuery]);
-
-		await this.emailAddAtt(c, list);
-
-		if (!latestEmail) {
-			latestEmail = {
-				emailId: 0,
-				accountId: 0,
-				userId: 0,
-			}
+		let total = totalRow?.total ?? null;
+		if (countFromPage) {
+			// A short first page already contains every match, including an empty result.
+			if (list.length <= size) total = list.length;
+			else list.pop();
 		}
+		let overflowTotal = null;
+		if (countFromPage && total === null) overflowTotal = await countQuery.where(and(...filters)).get();
+		await this.emailAddAtt(c, list);
+		const latestEmail = latest ?? (skipStats ? null : { emailId: 0, accountId: 0, userId: 0 });
 
-		return { list: list, total: totalRow.total, latestEmail };
+		return { list, total: total ?? overflowTotal?.total ?? null, latestEmail };
 	},
 
 	async allEmailLatest(c, params) {
+		await ensureMailIndexes(c);
 
 		const { emailId } = params;
+		const conditions = mailFilterConditions(c, { ...params, type: 'receive' });
 
-		let list = await orm(c).select({...emailBriefColumns, userEmail: user.email}).from(email)
+		if (!hasAdminMailSearch(params)) await subWorkerService.syncAll(c);
+
+		let list = await orm(c).select(adminMailColumns).from(email)
 			.leftJoin(user, eq(email.userId, user.userId))
 			.where(
 				and(
-					gt(email.emailId, emailId),
-					eq(email.type, emailConst.type.RECEIVE),
-					ne(email.status, emailConst.status.SAVING)
+					gt(email.emailId, Number(emailId) || 0),
+					...conditions
 				))
 			.orderBy(desc(email.emailId))
 			.limit(20);
@@ -792,6 +868,7 @@ const emailService = {
 	},
 
 	async emailAddAtt(c, list) {
+		applyMailPreviews(list);
 
 		const emailIds = list.map(item => item.emailId);
 
@@ -799,10 +876,12 @@ const emailService = {
 
 			const attList = await attService.selectByEmailIds(c, emailIds);
 
-			list.forEach(emailRow => {
-				const atts = attList.filter(attRow => attRow.emailId === emailRow.emailId);
-				emailRow.attList = atts;
-			});
+			const grouped = new Map();
+			for (const attachment of attList) {
+				if (!grouped.has(attachment.emailId)) grouped.set(attachment.emailId, []);
+				grouped.get(attachment.emailId).push(attachment);
+			}
+			for (const message of list) message.attList = grouped.get(message.emailId) || [];
 		}
 	},
 
@@ -818,6 +897,7 @@ const emailService = {
 	},
 
 	async completeReceiveAll(c) {
+		await ensureMailIndexes(c);
 		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.RECEIVE} WHERE status = ${emailConst.status.SAVING} AND EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
 		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.NOONE} WHERE status = ${emailConst.status.SAVING} AND NOT EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
 	},
@@ -825,13 +905,9 @@ const emailService = {
 	// 定时清理超过保留天数的邮件，autoCleanDays 为 0 表示不清理
 	async autoClean(c) {
 		const { autoCleanDays, autoCleanExclude } = await settingService.query(c);
-		const days = Number(autoCleanDays);
-
-		if (!days || days <= 0) {
-			return;
-		}
-
-		const cutoff = dayjs().subtract(days, 'day').format('YYYY-MM-DD HH:mm:ss');
+		const { attachmentCleanDays } = await attachmentPolicyService.get(c);
+		const policy = await readCleanupPolicy(c, autoCleanDays, attachmentCleanDays);
+		if (policy.mode === 'off') return;
 
 		const excludeEmails = String(autoCleanExclude || '')
 			.split(/[,，\s]+/)
@@ -847,6 +923,20 @@ const emailService = {
 				.map(row => row.userId);
 		}
 
+		const cutoffFor = days => dayjs().subtract(days, 'day').format('YYYY-MM-DD HH:mm:ss');
+		if (policy.mode === 'rules') {
+			if (policy.fileDays && policy.fileDays === policy.imageDays) {
+				await attService.purgeOlderThan(c, cutoffFor(policy.fileDays), excludeUserIds);
+			} else {
+				if (policy.fileDays) await attService.purgeOlderThan(c, cutoffFor(policy.fileDays), excludeUserIds, 'files');
+				if (policy.imageDays) await attService.purgeOlderThan(c, cutoffFor(policy.imageDays), excludeUserIds, 'images');
+			}
+		}
+
+		const days = policy.mode === 'all' ? policy.days : policy.mailDays;
+		if (!days || days <= 0) return;
+		const cutoff = cutoffFor(days);
+
 		// D1 单次语句有绑定参数上限，分批删除
 		const batchSize = 90;
 		let cleaned = 0;
@@ -855,7 +945,7 @@ const emailService = {
 			const conditions = [lt(email.createTime, cutoff)];
 
 			if (excludeUserIds.length) {
-				conditions.push(notInArray(email.userId, excludeUserIds));
+				conditions.push(sql`${email.userId} NOT IN (SELECT value FROM json_each(${JSON.stringify(excludeUserIds)}))`);
 			}
 
 			const rows = await orm(c).select({ emailId: email.emailId }).from(email)
@@ -881,27 +971,19 @@ const emailService = {
 	},
 
 	async batchDelete(c, params) {
-		let { sendName, sendEmail, toEmail, subject, startTime, endTime, type  } = params
-
-		let right = type === 'left' || type === 'include'
-		let left = type === 'include'
-
-		const conditions = []
-
-		if (sendName) {
-			conditions.push(like(email.name,`${left ? '%' : ''}${sendName}${right ? '%' : ''}`))
-		}
-
-		if (subject) {
-			conditions.push(like(email.subject,`${left ? '%' : ''}${subject}${right ? '%' : ''}`))
-		}
-
-		if (sendEmail) {
-			conditions.push(like(email.sendEmail,`${left ? '%' : ''}${sendEmail}${right ? '%' : ''}`))
-		}
-
-		if (toEmail) {
-			conditions.push(like(email.toEmail,`${left ? '%' : ''}${toEmail}${right ? '%' : ''}`))
+		const { sendName, sendEmail, toEmail, subject, startTime, endTime, type } = params;
+		const conditions = [];
+		// D1 limits LIKE patterns; even a valid address can exceed the limit.
+		// Treat '%' and '_' literally in every deletion mode.
+		for (const [column, value] of [[email.name, sendName], [email.subject, subject], [email.sendEmail, sendEmail], [email.toEmail, toEmail]]) {
+			if (!value) continue;
+			if (String(value).length > 512) throw new BizError(t('paramsError'));
+			if (type === 'left' || type === 'include') {
+				const position = sql`instr(lower(${column}), lower(${value}))`;
+				conditions.push(type === 'left' ? sql`${position} = 1` : sql`${position} > 0`);
+			} else {
+				conditions.push(sql`${column} COLLATE NOCASE = ${value}`);
+			}
 		}
 
 		if (startTime && endTime) {
@@ -913,17 +995,22 @@ const emailService = {
 			return;
 		}
 
-		const emailIdsRow = await orm(c).select({emailId: email.emailId}).from(email).where(conditions.length > 1 ? and(...conditions) : conditions[0]).all();
-
-		const emailIds = emailIdsRow.map(row => row.emailId);
-
-		if (emailIds.length === 0){
-			return;
+		// Walk down from the first match so newly arrived mail is never included.
+		const batchSize = 1000;
+		let before;
+		while (true) {
+			const rows = await orm(c).select({emailId: email.emailId}).from(email)
+				.where(and(...conditions, before === undefined ? undefined : lt(email.emailId, before)))
+				.orderBy(desc(email.emailId)).limit(batchSize).all();
+			if (!rows.length) break;
+			const ids = rows.map(row => row.emailId);
+			await attService.removeByEmailIds(c, ids);
+			const targets = sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+			await orm(c).delete(star).where(sql`${star.emailId} IN ${targets}`).run();
+			await orm(c).delete(email).where(sql`${email.emailId} IN ${targets}`).run();
+			if (rows.length < batchSize) break;
+			before = ids[ids.length - 1];
 		}
-
-		await attService.removeByEmailIds(c, emailIds);
-
-		await orm(c).delete(email).where(conditions.length > 1 ? and(...conditions) : conditions[0]).run();
 	},
 
 	async physicsDeleteByAccountId(c, accountId) {
@@ -932,15 +1019,19 @@ const emailService = {
 	},
 
 	async read(c, params, userId) {
-		const { emailIds } = params;
+		const emailIds = params?.emailIds;
 		if (!Array.isArray(emailIds) || emailIds.length === 0) {
 			return;
 		}
-		const ids = emailIds.map(Number).filter(id => Number.isInteger(id));
+		const ids = [...new Set(emailIds.map(verifyUtils.positiveId).filter(Boolean))];
 		if (ids.length === 0) {
 			return;
 		}
-		await orm(c).update(email).set({ unread: emailConst.unread.READ }).where(and(eq(email.userId, userId), inArray(email.emailId, ids))).run();
+		await orm(c).update(email).set({ unread: emailConst.unread.READ }).where(and(
+			eq(email.userId, userId),
+			eq(email.unread, emailConst.unread.UNREAD),
+			inList(email.emailId, ids)
+		)).run();
 	}
 };
 

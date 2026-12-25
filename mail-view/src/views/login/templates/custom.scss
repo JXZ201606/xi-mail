@@ -5,6 +5,7 @@
 
   .custom-background {
     position: absolute;
+    pointer-events: none;
     inset: 0;
     background-position: center;
     background-repeat: no-repeat;

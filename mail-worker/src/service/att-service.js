@@ -1,6 +1,7 @@
+import { inList, insertRows } from '../lib/d1-list';
 import orm from '../entity/orm';
 import { att } from '../entity/att';
-import { and, eq, isNull, inArray, desc } from 'drizzle-orm';
+import { and, eq, isNull, desc } from 'drizzle-orm';
 import r2Service from './r2-service';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
@@ -9,6 +10,10 @@ import { parseHTML } from 'linkedom';
 import { v4 as uuidv4 } from 'uuid';
 import domainUtils from '../utils/domain-uitls';
 import settingService from "./setting-service";
+import { attachmentDisposition } from '../utils/object-policy';
+import attachmentAccess, {attachmentKeyFromUrl} from './attachment-access-service';
+import BizError from '../error/biz-error';
+import verifyUtils from '../utils/verify-utils';
 
 const attService = {
 
@@ -21,9 +26,9 @@ const attService = {
 			}
 
 			if (!attachment.contentId) {
-				metadate.contentDisposition = `attachment;filename=${attachment.filename}`
+				metadate.contentDisposition = attachmentDisposition(attachment.filename)
 			} else {
-				metadate.contentDisposition = `inline;filename=${attachment.filename}`
+				metadate.contentDisposition = attachmentDisposition(attachment.filename, true)
 				metadate.cacheControl = `max-age=259200`
 			}
 
@@ -31,17 +36,19 @@ const attService = {
 
 		}
 
-		await orm(c).insert(att).values(attachments).run();
+		await insertRows(orm(c), att, attachments);
 	},
 
 	list(c, params, userId) {
-		const { emailId } = params;
+		const emailId = verifyUtils.positiveId(params?.emailId);
+		if (!emailId) throw BizError.translated('attachmentMailIdInvalid', 400);
 
 		return orm(c).select().from(att).where(
 			and(
 				eq(att.emailId, emailId),
 				eq(att.userId, userId),
 				eq(att.type, attConst.type.ATT),
+				eq(att.status, '0'),
 				isNull(att.contentId)
 			)
 		).all();
@@ -65,7 +72,7 @@ const attService = {
 				const file = fileUtils.base64ToFile(src);
 				const buff = await file.arrayBuffer();
 				const cid = uuidv4().replace(/-/g, '');
-				const key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(buff) + fileUtils.getExtFileName(file.name);
+				const key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(buff, c.env.jwt_secret) + fileUtils.getExtFileName(file.name);
 
 				img.setAttribute('src', 'cid:' + cid);
 
@@ -82,9 +89,11 @@ const attService = {
 			}
 
 			//邮件正文站内图片转cid附件
-			const attKey = this.toAttKey(src, r2Domain);
+			const attKey = img.getAttribute('data-xi-attachment-key') || attachmentKeyFromUrl(src,c.req?.url) || this.toAttKey(src, r2Domain) || (c.req?.url ? this.toAttKey(src,new URL(c.req.url).origin) : null);
 
 			if (attKey) {
+				if (!await attachmentAccess.find(c,attKey,c.get('user')?.userId)) throw BizError.translated('attachmentAccessDenied',404);
+				img.removeAttribute('data-xi-attachment-key');
 
 				const cid = uuidv4().replace(/-/g, '')
 				img.setAttribute('src', 'cid:' + cid);
@@ -192,7 +201,7 @@ const attService = {
 
 		for (let att of attList) {
 			att.buff = fileUtils.base64ToUint8Array(att.content);
-			att.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(att.buff) + fileUtils.getExtFileName(att.filename);
+			att.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(att.buff, c.env.jwt_secret) + fileUtils.getExtFileName(att.filename);
 			const attData = { userId, accountId, emailId };
 			attData.key = att.key;
 			attData.size = att.buff.length;
@@ -202,12 +211,12 @@ const attService = {
 			attDataList.push(attData);
 		}
 
-		await orm(c).insert(att).values(attDataList).run();
+		await insertRows(orm(c), att, attDataList);
 
 		for (let att of attList) {
 			await r2Service.putObj(c, att.key, att.buff, {
 				contentType: att.type,
-				contentDisposition: `attachment;filename=${att.filename}`
+				contentDisposition: attachmentDisposition(att.filename)
 			});
 		}
 
@@ -228,12 +237,12 @@ const attService = {
 			await r2Service.putObj(c, attData.key, attData.buff, {
 				contentType: attData.mimeType,
 				cacheControl: `max-age=259200`,
-				contentDisposition: `inline;filename=${attData.filename}`
+				contentDisposition: attachmentDisposition(attData.filename, true)
 			});
 			delete attData.buff;
 		}
 
-		await orm(c).insert(att).values(attDataList).run();
+		await insertRows(orm(c), att, attDataList);
 
 	},
 
@@ -245,47 +254,62 @@ const attService = {
 		await this.removeAttByField(c, 'email_id', emailIds);
 	},
 
+	async purgeOlderThan(c, cutoff, excludedUserIds = [], kind = 'all') {
+		const batchSize = 100;
+		const isImage = "LOWER(TRIM(COALESCE(mime_type,''))) LIKE 'image/%'";
+		const filter = {all:'', images:` AND (${isImage})`, files:` AND NOT (${isImage})`}[kind];
+		if (filter === undefined) throw new TypeError('Unknown attachment category');
+		let cleaned = 0;
+		while (true) {
+			const exclusions = excludedUserIds.length ? ' AND user_id NOT IN (SELECT value FROM json_each(?))' : '';
+			const rows = (await c.env.db.prepare(`SELECT att_id AS attId,email_id AS emailId,key FROM attachments
+				WHERE COALESCE(CAST(status AS TEXT),'0') IN ('0','purging') AND key GLOB 'attachments/*' AND create_time<?${filter}${exclusions} ORDER BY create_time,att_id LIMIT ${batchSize}`)
+				.bind(cutoff, ...(excludedUserIds.length ? [JSON.stringify(excludedUserIds)] : [])).all()).results || [];
+			if (!rows.length) break;
+			await this.purgeReferences(c, rows);
+			cleaned += rows.length;
+			if (rows.length < batchSize) break;
+		}
+		return cleaned;
+	},
+
 	selectByEmailIds(c, emailIds) {
 		return orm(c).select().from(att).where(
 			and(
-				inArray(att.emailId, emailIds),
-				eq(att.type, attConst.type.ATT)
+				inList(att.emailId, emailIds),
+				eq(att.type, attConst.type.ATT),
+				eq(att.status, '0')
 			))
 			.all();
 	},
 
+	// Keep a retryable reference until storage acknowledges the deletion.
+	async purgeReferences(c, rows) {
+		const ids = JSON.stringify(rows.map(row => row.attId));
+		const keys = JSON.stringify([...new Set(rows.map(row => row.key))]);
+		await c.env.db.prepare(`UPDATE attachments SET status='purging'
+			WHERE att_id IN (SELECT value FROM json_each(?)) AND COALESCE(CAST(status AS TEXT),'0')='0'`).bind(ids).run();
+		const unused = await c.env.db.prepare(`SELECT value AS key FROM json_each(?) AS candidate
+			WHERE value GLOB 'attachments/*' AND NOT EXISTS (
+				SELECT 1 FROM attachments a WHERE a.key=candidate.value AND COALESCE(CAST(a.status AS TEXT),'0')='0'
+			)`).bind(keys).all();
+		if (unused.results.length) await this.batchDelete(c, unused.results.map(row => row.key));
+		await c.env.db.prepare(`UPDATE attachments SET status='purged'
+			WHERE att_id IN (SELECT value FROM json_each(?)) AND status='purging'`).bind(ids).run();
+	},
+
 	async removeAttByField(c, fieldName, fieldValues) {
-
-		const sqlList = [];
-
-		fieldValues.forEach(value => {
-
-			sqlList.push(
-
-				c.env.db.prepare(
-					`SELECT a.key, a.att_id
-						FROM attachments a
-							   JOIN (SELECT key
-									 FROM attachments
-									 GROUP BY key
-									 HAVING COUNT (*) = 1) t
-									ON a.key = t.key
-						WHERE a.${fieldName} = ?;`
-					).bind(value)
-			)
-
-			sqlList.push(c.env.db.prepare(`DELETE FROM attachments WHERE ${fieldName} = ?`).bind(value))
-
-		});
-
-		const attListResult = await c.env.db.batch(sqlList);
-
-		const delKeyList = attListResult.flatMap(r => r.results ? r.results.map(row => row.key) : []);
-
-		if (delKeyList.length > 0) {
-			await this.batchDelete(c, delKeyList);
+		if (!['email_id','account_id','user_id'].includes(fieldName)) throw new TypeError('Unknown attachment owner field');
+		const owners = JSON.stringify(fieldValues);
+		while (fieldValues.length) {
+			const {results:rows} = await c.env.db.prepare(`SELECT att_id AS attId,key,COALESCE(status,'0') AS status
+				FROM attachments WHERE ${fieldName} IN (SELECT value FROM json_each(?)) LIMIT 100`).bind(owners).all();
+			if (!rows.length) break;
+			const active = rows.filter(row => row.status === '0' || row.status === 0 || row.status === 'purging');
+			if (active.length) await this.purgeReferences(c, active);
+			await c.env.db.prepare('DELETE FROM attachments WHERE att_id IN (SELECT value FROM json_each(?))')
+				.bind(JSON.stringify(rows.map(row => row.attId))).run();
 		}
-
 	},
 
 	async batchDelete(c, keys) {
@@ -308,7 +332,7 @@ const attService = {
 		if (!keys || keys.length === 0) {
 			return []
 		}
-		return orm(c).select().from(att).where(inArray(att.key, keys)).orderBy(desc(att.attId)).groupBy(att.key).all();
+		return orm(c).select().from(att).where(and(inList(att.key, keys), eq(att.status, '0'))).orderBy(desc(att.attId)).groupBy(att.key).all();
 	}
 };
 

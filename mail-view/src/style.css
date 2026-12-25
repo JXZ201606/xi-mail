@@ -170,7 +170,7 @@
   --email-hover-background: #f0f5f4;
   --login-border: none;
   --form-desc-color: #6b7578;
-  --login-switch-color: #3d8b84;
+  --xi-theme-primary: #3d8b84;
   --scrollbar-track-color: #c5c3be;
   --base-border-color: #e8e6e1;
   --secondary-text-color: #8a9092;
@@ -214,7 +214,7 @@
   --email-hover-background: #1c2a28;
   --login-border: none;
   --form-desc-color: #7a8288;
-  --login-switch-color: #5aa39c;
+  --xi-theme-primary: #5aa39c;
   --scrollbar-track-color: #4a5258;
   --base-border-color: #3a424a;
   --secondary-text-color: #6b7378;
@@ -233,6 +233,27 @@
 @import './themes/amber.css';
 @import './themes/sky.css';
 @import './themes/purple.css';
+
+[data-color-theme="custom"] {
+  --el-color-primary: var(--xi-custom-primary);
+  --el-color-primary-dark-2: color-mix(in srgb, var(--xi-custom-primary) 78%, black);
+  --el-color-primary-light-3: color-mix(in srgb, var(--xi-custom-primary) 70%, white);
+  --el-color-primary-light-5: color-mix(in srgb, var(--xi-custom-primary) 50%, white);
+  --el-color-primary-light-7: color-mix(in srgb, var(--xi-custom-primary) 30%, white);
+  --el-color-primary-light-8: color-mix(in srgb, var(--xi-custom-primary) 20%, white);
+  --el-color-primary-light-9: color-mix(in srgb, var(--xi-custom-primary) 8%, white);
+  --xi-gradient: linear-gradient(135deg, var(--xi-custom-primary), var(--el-color-primary-dark-2));
+  --xi-gradient-hover: linear-gradient(135deg, var(--el-color-primary-dark-2), var(--xi-custom-primary));
+  --xi-theme-primary: var(--xi-custom-primary);
+  --choose-account-background: var(--el-color-primary-light-8);
+  --email-hover-background: var(--el-color-primary-light-9);
+}
+
+.dark[data-color-theme="custom"],
+.dark [data-color-theme="custom"] {
+  --email-hover-background: color-mix(in srgb, var(--xi-custom-primary) 24%, #1d2026);
+  --choose-account-background: color-mix(in srgb, var(--xi-custom-primary) 28%, #1d2026);
+}
 
 .el-input {
   --el-input-text-color: var(--el-text-color-primary) !important;
@@ -273,4 +294,49 @@ html[data-theme-to="light"]::view-transition-old(root) {
 @keyframes vt-radial-out {
   from { clip-path: circle(var(--vt-end-radius, 0px) at var(--vt-x) var(--vt-y)); }
   to   { clip-path: circle(0px at var(--vt-x) var(--vt-y)); }
+}
+
+.xi-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.xi-icon-button:hover, .xi-icon-button:focus-visible {
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-light);
+}
+.xi-icon-button:focus-visible { outline: 2px solid var(--el-color-primary-light-5); outline-offset: 1px; }
+.xi-icon-button.is-active { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.mail-filter-popover { max-width: calc(100vw - 24px); box-sizing: border-box; }
+@media (max-width: 767px) {
+  .page-action-strip {
+    --mobile-toolbar-gap: 0px;
+    --mobile-action-size: 30px;
+  }
+  .page-action-strip :is(.xi-icon-button, .mail-tool-button) {
+    position: relative;
+    margin-block: 5px;
+  }
+  /* Keep the touch target taller than the square hover and focus surface. */
+  .page-action-strip :is(.xi-icon-button, .mail-tool-button)::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .xi-icon-button {
+    width: var(--mobile-action-size, 36px);
+    height: var(--mobile-action-size, 36px);
+  }
 }

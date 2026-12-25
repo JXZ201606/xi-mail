@@ -1,0 +1,128 @@
+// Keep the desktop controls comfortable. Spend less space on margins and
+// artwork first, leaving the normal page scroll available for extra fields.
+@media (min-width: 801px) {
+  .template-editorial, .template-window, .template-grid, .template-envelope, .template-fatfish {
+    .card-wrapper { grid-template-rows: minmax(12px, 1fr) auto 56px minmax(0, 1fr); }
+    .card-header { margin-bottom: 16px; }
+    .card-heading, .tab-bar { margin-bottom: 12px; }
+    .card-heading p { margin-top: 3px; }
+    .tab { padding-block: 8px; }
+    .fields { row-gap: 11px; }
+    .field { gap: 4px; }
+    .page-footer { margin-top: 12px; }
+  }
+  .template-editorial {
+    .card-wrapper { grid-template-rows: minmax(12px, 1fr) auto auto 56px minmax(0, 1fr); }
+    .editorial-masthead { padding-block: 9px; margin-bottom: 18px; }
+  }
+  .template-window .auth-card, .template-grid .auth-card { padding-block: 24px; }
+  .template-fatfish .card-wrapper {
+    padding-top: 36px;
+    grid-template-rows: minmax(0, 1fr) auto 54px minmax(0, 1fr);
+  }
+  .template-grid .grid-print { max-width: 70vh; }
+  .template-envelope {
+    .card-wrapper { grid-template-rows: minmax(12px, 1fr) auto 72px minmax(0, 1fr); }
+    .auth-card { padding-block: 20px 46px; }
+    .page-footer { margin-top: 44px; }
+  }
+}
+
+@media (min-width: 801px) and (max-height: 820px) {
+  .template-crew, .template-verse, .template-passport {
+    .card-wrapper { grid-template-rows: minmax(16px, 1fr) auto minmax(56px, 1fr); }
+    .auth-card { padding-block: 22px; }
+    .card-heading, .tab-bar { margin-bottom: 12px; }
+    .field { gap: 4px; }
+    .page-footer { margin-top: 18px; }
+  }
+  .template-crew .card-wrapper { grid-template-rows: minmax(12px, 1fr) auto minmax(64px, 1fr); }
+  .template-verse .verse-panel { min-height: min(540px, 100dvh - 112px); }
+  .template-verse .auth-card { min-height: auto; }
+}
+
+@media (min-width: 801px) and (max-height: 780px) {
+  .template-editorial, .template-window, .template-grid, .template-envelope, .template-fatfish,
+  .template-crew, .template-verse, .template-passport {
+    .card-header, .card-heading, .tab-bar { margin-bottom: 9px; }
+    .card-heading h2 { font-size: 24px; }
+    .card-heading p { display: none; }
+    .tab { padding-block: 6px; }
+    .fields { row-gap: 9px; }
+    .input-main input { height: 38px; }
+    .primary-btn { height: 41px; margin-top: 2px; }
+    .social-btn { height: 36px; }
+  }
+  .template-editorial {
+    .editorial-masthead { padding-block: 6px; margin-bottom: 12px; }
+    .editorial-masthead h1 { font-size: 36px; }
+    .auth-card { padding-block: 0; }
+  }
+  .template-envelope {
+    .auth-card::before { width: 90px; height: 55px; top: 10px; }
+  }
+  .template-fatfish .auth-card { padding-block: 22px; }
+}
+
+@media (min-width: 801px) and (max-height: 675px) {
+  .template-editorial, .template-window, .template-grid, .template-envelope, .template-fatfish,
+  .template-crew, .template-verse, .template-passport {
+    .card-header, .card-heading, .tab-bar { margin-bottom: 6px; }
+    .fields { row-gap: 6px; }
+    .field { gap: 3px; }
+    .input-main input { height: 36px; }
+    .logo-icon { width: 26px; height: 26px; }
+  }
+  .template-window .auth-card, .template-grid .auth-card, .template-fatfish .auth-card,
+  .template-crew .auth-card, .template-verse .auth-card, .template-passport .auth-card {
+    padding-block: 16px;
+  }
+  .template-fatfish .card-wrapper { padding-top: 20px; }
+  .template-envelope {
+    .card-wrapper::before, .envelope-pocket { margin-bottom: -22px; }
+    .envelope-pocket::after { clip-path: polygon(0 100%,0 calc(100% - 44px),50% calc(100% - 28px),100% calc(100% - 44px),100% 100%); }
+    .wax-seal { width: 36px; height: 36px; bottom: 10px; }
+    .card-wrapper { grid-template-rows: minmax(10px, 1fr) auto 56px minmax(0, 1fr); }
+    .page-footer { margin-top: 30px; }
+    .auth-card { padding-block: 14px 32px; }
+  }
+}
+
+@media (max-width: 800px) {
+  .template-crew, .template-verse, .template-fatfish {
+    .card-wrapper { grid-template-rows: minmax(10px, 1fr) auto auto minmax(54px, 1fr); }
+  }
+  .template-crew .card-wrapper { grid-template-rows: minmax(10px, 1fr) auto auto minmax(62px, 1fr); }
+  .template-editorial .card-wrapper { grid-template-rows: minmax(12px, 1fr) auto auto auto minmax(54px, 1fr); }
+  .template-editorial .editorial-print { height: clamp(60px, 12dvh, 120px); }
+  .template-envelope .card-wrapper { grid-template-rows: minmax(12px, 1fr) auto minmax(74px, 1fr); }
+  .template-window .card-wrapper { grid-template-rows: minmax(90px, 1fr) auto minmax(54px, 1fr); }
+  .template-fatfish .fish-panel { width: clamp(78px, 13dvh, 130px); }
+}
+
+@media (max-width: 800px) and (max-height: 760px) {
+  .template-passport .card-wrapper {
+    grid-template-rows: minmax(14px, 1fr) auto minmax(54px, 1fr);
+  }
+  .template-crew, .template-verse {
+    .crew-panel, .verse-panel { height: 70px; }
+    .auth-card { padding-block: 12px; }
+  }
+  .template-editorial .editorial-print { height: 52px; }
+  .template-fatfish .auth-card { padding-block: 12px; }
+  .template-fatfish .fish-panel { width: 68px; margin-bottom: 4px; }
+  .template-window .card-wrapper { grid-template-rows: minmax(76px, 1fr) auto minmax(54px, 1fr); }
+  .template-passport .card-header { margin-bottom: 8px; padding-bottom: 8px; }
+  .login-page {
+    .card-heading, .tab-bar { margin-bottom: 8px; }
+    .card-heading p { display: none; }
+    .tab { padding-block: 6px; }
+    .field { gap: 3px; }
+    .input-main input { height: 39px; }
+    .primary-btn { height: 41px; margin-top: 2px; }
+  }
+}
+
+@media (min-width: 801px) and (max-width: 960px) and (max-height: 500px) {
+  .template-grid .card-wrapper { grid-template-rows: minmax(64px, 1fr) auto minmax(64px, 1fr); }
+}

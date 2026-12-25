@@ -5,21 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <meta name="theme-color" content="#F1F1F1" id="theme-color-meta">
   <meta name="description" content="Xi Mail 是一个基于 Cloudflare 的 Serverless 响应式邮箱服务，支持邮件收发与多域名管理。Xi Mail is a serverless responsive email service built on Cloudflare, supporting email sending/receiving and multi-domain management.">
-  <title>Xi Mail</title>
-  <link rel="icon" href="/public/mail.png" type="image/png">
+  <title>Xi-Mail</title>
+  <link rel="icon" href="/brand/favicon-32.png?v=3.6.0-flight" type="image/png" sizes="32x32">
+  <link rel="icon" href="/brand/icon.svg?v=3.6.0-flight" type="image/svg+xml" sizes="any">
+  <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png?v=3.6.0-flight" sizes="180x180">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-  <script>
-    const uiStoreStr =  localStorage.getItem('ui')
-    if (uiStoreStr) {
-      const uiStore =  JSON.parse(uiStoreStr)
-      const root = document.documentElement
-      root.setAttribute('class', uiStore.dark ? 'dark' : '');
-      const metaTag = document.getElementById('theme-color-meta');
-      const isMobile =  !window.matchMedia("(pointer: fine) and (hover: hover)").matches;
-      metaTag.setAttribute('content', uiStore.dark ? (isMobile ? '#141414' : '#000000') : (isMobile ? '#FFFFFF' : '#F1F1F1'));
-    }
-  </script>
+  <link rel="stylesheet" href="/src/loading.scss">
+  <script src="/theme-init.js"></script>
 </head>
 <style>
   html {
@@ -47,74 +40,10 @@
     opacity: 0;
   }
 
-  .loading-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 30px;
-  }
-
-  .circular {
-    height: 30px;
-    width: 30px;
-    animation: loading-rotate 1s linear infinite;
-  }
-
-  .loading-path .dot1 {
-    transform: translate(3.75px, 3.75px);
-    fill: #409EFF;
-    animation: custom-spin-move 1s infinite linear alternate;
-    opacity: 0.3;
-  }
-
-  .loading-path .dot2 {
-    transform: translate(calc(100% - 3.75px), 3.75px);
-    fill: #409EFF;
-    animation: custom-spin-move 1s infinite linear alternate;
-    opacity: 0.3;
-    animation-delay: 0.4s;
-  }
-
-  .loading-path .dot3 {
-    transform: translate(3.75px, calc(100% - 3.75px));
-    fill: #409EFF;
-    animation: custom-spin-move 1s infinite linear alternate;
-    opacity: 0.3;
-    animation-delay: 1.2s;
-  }
-
-  .loading-path .dot4 {
-    transform: translate(calc(100% - 3.75px), calc(100% - 3.75px));
-    fill: #409EFF;
-    animation: custom-spin-move 1s infinite linear alternate;
-    opacity: 0.3;
-    animation-delay: 0.8s;
-  }
-
-  @keyframes loading-rotate {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  @keyframes custom-spin-move {
-    to {
-      opacity: 1;
-    }
-  }
 </style>
 <body>
-<div id="loading-first" >
-  <div class="loading-icon">
-    <svg class="circular" viewBox="0 0 20 20">
-      <g class="loading-path">
-        <circle r="3.375" class="dot1" rx="0" ry="0"/>
-        <circle r="3.375" class="dot2" rx="0" ry="0"/>
-        <circle r="3.375" class="dot4" rx="0" ry="0"/>
-        <circle r="3.375" class="dot3" rx="0" ry="0"/>
-      </g>
-    </svg>
-  </div>
+<div id="loading-first" role="status" aria-label="&#21152;&#36733;&#20013;">
+  <span class="xi-loader" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
 </div>
 <div id="app"></div>
 <script type="module" src="/src/main.js"></script>

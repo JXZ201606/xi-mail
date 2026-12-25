@@ -1,6 +1,6 @@
 <template>
   <div class="email-container">
-    <div class="header-actions">
+    <div class="header-actions" :class="{ 'admin-mail-toolbar': props.type === 'all-email' }">
       <el-checkbox
           v-model="checkAll"
           :indeterminate="isIndeterminate"
@@ -11,19 +11,42 @@
       <div class="header-left" :style="'padding-left:' + actionLeft">
 
         <slot name="first"></slot>
-        <Icon class="icon reload" icon="mingcute:refresh-2-line" width="18" height="18" @click="refresh"/>
-        <Icon v-perm="'email:delete'" class="icon delete" icon="mingcute:delete-2-line" width="18" height="18"
-              v-if="getSelectedMailsIds().length > 0"
-              @click="handleDelete"/>
-        <Icon v-perm="'email:delete'" class="icon delete" icon="mingcute:mail-open-line" width="18" height="18"
-              v-if="getSelectedMailsIds().length > 0 && showUnread"
-              @click="handleRead"/>
+        <div class="header-tools page-action-strip">
+        <slot name="tools"></slot>
+        <el-tooltip :content="$t('refresh')" placement="top">
+          <button type="button" class="xi-icon-button reload" :aria-label="$t('refresh')" @click="refresh"><Icon icon="mingcute:refresh-2-line" width="18" height="18" /></button>
+        </el-tooltip>
+        <el-tooltip v-if="getSelectedMailsIds().length > 0 && hasPerm('email:delete')" :content="$t('delete')" placement="top" :trigger-keys="[]">
+          <button type="button" class="xi-icon-button selection-action" :aria-label="$t('delete')" @click="handleDelete"><Icon icon="mingcute:delete-2-line" width="18" height="18" /></button>
+        </el-tooltip>
+        <el-tooltip v-if="getSelectedMailsIds().length > 0 && showUnread && hasPerm('email:delete')" :content="$t('markAsRead')" placement="top" :trigger-keys="[]">
+          <button type="button" class="xi-icon-button selection-action" :aria-label="$t('markAsRead')" :disabled="reading" @click="handleRead"><Icon icon="mingcute:mail-open-line" width="18" height="18" /></button>
+        </el-tooltip>
+        <el-tooltip v-if="selectedSenderDomains.length && hasPerm('setting:set')" :content="$t('blockSelectedSenderDomainsAction',{count:selectedSenderDomains.length})" placement="top" :trigger-keys="[]">
+          <button type="button" class="xi-icon-button selection-action" :aria-label="$t('blockSelectedSenderDomainsAction',{count:selectedSenderDomains.length})" @click="emit('block-selected-sender-domains', selectedSenderDomains)"><Icon icon="mingcute:shield-line" width="18" height="18" /></button>
+        </el-tooltip>
+        <el-dropdown v-if="props.type === 'all-email'" class="mail-overflow" trigger="click" placement="bottom-end">
+          <button type="button" class="xi-icon-button" :aria-label="$t('moreNavigation')"><Icon icon="mingcute:more-1-line" width="18" height="18" /></button>
+          <template #dropdown><el-dropdown-menu>
+            <slot name="more-actions"></slot>
+            <el-dropdown-item v-if="getSelectedMailsIds().length > 0 && hasPerm('email:delete')" @click="handleDelete"><Icon icon="mingcute:delete-2-line" width="18" height="18" />{{ $t('delete') }}</el-dropdown-item>
+            <el-dropdown-item v-if="getSelectedMailsIds().length > 0 && showUnread && hasPerm('email:delete')" :disabled="reading" @click="handleRead"><Icon icon="mingcute:mail-open-line" width="18" height="18" />{{ $t('markAsRead') }}</el-dropdown-item>
+            <el-dropdown-item v-if="selectedSenderDomains.length && hasPerm('setting:set')" @click="emit('block-selected-sender-domains', selectedSenderDomains)"><Icon icon="mingcute:shield-line" width="18" height="18" />{{ $t('blockSelectedSenderDomainsAction',{count:selectedSenderDomains.length}) }}</el-dropdown-item>
+          </el-dropdown-menu></template>
+        </el-dropdown>
+        </div>
       </div>
 
       <div class="header-right">
-        <span class="email-count" v-if="total">{{ $t('emailCount', {total: total}) }}</span>
-        <Icon v-if="showAccountIcon" class="more-icon icon" width="18" height="18" icon="mingcute:dot-grid-line"
-              @click="changeAccountShow"/>
+        <span v-if="props.type === 'all-email' || total" class="email-count" role="status">
+          {{ $t('emailCount', {total: total ?? '—'}) }}
+        </span>
+        <el-tooltip v-if="canToggleAccount" :content="accountShow ? $t('hideAccountList') : $t('showAccountList')"
+                    placement="bottom-end" :popper-options="rightEdgePopper" :enterable="false">
+          <Icon class="icon" width="18" height="18"
+                :icon="accountShow ? 'mingcute:layout-leftbar-close-line' : 'mingcute:layout-leftbar-open-line'"
+                @click="changeAccountShow"/>
+        </el-tooltip>
       </div>
     </div>
 
@@ -37,10 +60,12 @@
                         v-if="!loading && emailList.length > 0"
                         :key="keyCount"
         >
-          <template #default="{ data: item, index }" >
-            <div :class="'email-row ' + props.type"
+      <template #default="{ data: item, index }" >
+            <div :class="['email-row', props.type, {'is-drag-selecting': dragSelection.active}]"
                  :data-checked="item.checked"
-                 @click="jumpDetails(item)"
+                 :data-email-id="item.emailId"
+                 @click="handleRowClick($event,item)"
+                 @pointerdown="beginDragSelection($event,item)"
                  v-if="!item.expand"
                  :key="item.emailId"
                  @contextmenu="handleContextmenu($event, item)"
@@ -48,11 +73,11 @@
             >
               <el-checkbox :class=" props.type === 'all-email' ? 'all-email-checkbox' : 'checkbox'"
                            v-model="item.checked" @click.stop></el-checkbox>
-              <div @click.stop="starChange(item)" class="pc-star" v-if="showStar">
+              <div @click.stop="starChange(item)" class="pc-star" v-if="showStar && !item.isDraft">
                 <Icon v-if="item.isStar" icon="fluent-color:star-16" width="20" height="20"/>
                 <Icon v-else icon="mingcute:star-line" width="18" height="18"/>
               </div>
-              <div v-if="!showStar"></div>
+              <div v-else :class="{'pc-star': props.type === 'outbox' && showStar}"></div>
               <div class="title" :class="accountShow ? 'title-column' : 'title-column'">
 
                 <div class="email-sender" :style=" (showStatus ? 'gap: 10px;' : '') + ((item.unread === EmailUnreadEnum.UNREAD && showUnread)  ? 'font-weight: bold' : '')">
@@ -70,7 +95,7 @@
                   <span class="name">
                     <span>
                       <div class="unread" v-if="isMobile && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
-                      <slot name="name" :email="item"> {{ item.name }}</slot>
+                      <span class="sender-display-name" :title="[senderLabel(item), item.sendEmail].filter(Boolean).join(' · ')"><slot name="name" :email="item"> {{ senderLabel(item) }}</slot></span>
                     </span>
                     <span>
                       <Icon v-if="item.isStar" icon="fluent-color:star-16" width="18" height="18"/>
@@ -95,16 +120,26 @@
                   </div>
                   <div class="user-info" v-if="showUserInfo">
                     <div class="user">
-                      <span>
+                      <span class="address-kind">
                         <Icon icon="mingcute:send-line" width="16" height="16"/>
                       </span>
-                      <span>{{ item.sendEmail }}</span>
+                      <span class="address-text" :title="item.sendEmail">{{ item.sendEmail }}</span>
+                      <el-tooltip v-if="props.type === 'all-email'" :content="$t('copySenderAddress')" placement="top" :trigger-keys="[]">
+                        <button type="button" class="copy-address xi-icon-button" :aria-label="$t('copySenderAddress') + ' ' + item.sendEmail" @pointerdown.stop @click.stop="copyAddress(item.sendEmail)">
+                          <Icon icon="mingcute:copy-2-line" width="14" height="14" />
+                        </button>
+                      </el-tooltip>
                     </div>
                     <div class="account">
-                      <span>
+                      <span class="address-kind">
                         <Icon icon="mingcute:inbox-line" width="16" height="16"/>
                       </span>
-                      <span>{{ item.toEmail }}</span>
+                      <span class="address-text" :title="item.toEmail">{{ item.toEmail }}</span>
+                      <el-tooltip v-if="props.type === 'all-email'" :content="$t('copyRecipientAddress')" placement="top" :trigger-keys="[]">
+                        <button type="button" class="copy-address xi-icon-button" :aria-label="$t('copyRecipientAddress') + ' ' + item.toEmail" @pointerdown.stop @click.stop="copyAddress(item.toEmail)">
+                          <Icon icon="mingcute:copy-2-line" width="14" height="14" />
+                        </button>
+                      </el-tooltip>
                     </div>
                   </div>
                 </div>
@@ -157,7 +192,13 @@
     >
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item v-if="['email'].includes(props.type)" @click="emailRead(rightClickEmail.emailId)" >
+          <el-dropdown-item v-if="rightClickEmail.isDraft" @click="emit('jump', rightClickEmail)">
+            <div class="right-dropdown-item">
+              <Icon icon="mingcute:edit-2-line" width="18" height="18" />
+              <span>{{ t('editDraft') }}</span>
+            </div>
+          </el-dropdown-item>
+          <el-dropdown-item v-if="['email'].includes(props.type)" :disabled="reading" @click="emailRead(rightClickEmail.emailId)" >
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="mingcute:mail-open-line" width="18" height="18" />
@@ -173,7 +214,7 @@
               </div>
             </template>
           </el-dropdown-item>
-          <el-dropdown-item v-if="['email','send', 'star'].includes(props.type)" @click="openForward(rightClickEmail)">
+          <el-dropdown-item v-if="!rightClickEmail.isDraft && ['email','send','outbox', 'star'].includes(props.type)" @click="openForward(rightClickEmail)">
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="mingcute:share-forward-line" width="18" height="18"  />
@@ -181,13 +222,23 @@
               </div>
             </template>
           </el-dropdown-item>
-          <el-dropdown-item v-if="['email','send', 'star'].includes(props.type)" @click="starChange(rightClickEmail)">
+          <el-dropdown-item v-if="!rightClickEmail.isDraft && ['email','send','outbox', 'star'].includes(props.type)" @click="starChange(rightClickEmail)">
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="mingcute:star-line" width="18" height="18"/>
                 <span>{{t('star')}}</span>
               </div>
             </template>
+          </el-dropdown-item>
+          <el-dropdown-item v-if="props.type === 'all-email' && rightClickEmail.canCreateMailbox && hasPerm('all-email:query')"
+                            @click="emit('create-mailbox', rightClickEmail)">
+            <div class="right-dropdown-item">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M13 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v5M3 6l8.5 6L20 6M18 14v7m-3.5-3.5h7"/>
+              </svg>
+              <span>{{ t('createRecipientMailbox') }}</span>
+            </div>
           </el-dropdown-item>
           <el-dropdown-item v-if="props.type === 'all-email'" @click="handleSearch('user', rightClickEmail.userEmail)">
             <template #default>
@@ -209,15 +260,21 @@
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="mingcute:search-line" width="18" height="18" />
-                <span>{{t('searchSender')}}</span>
+                <span>{{t('allMailSearchSender')}}</span>
               </div>
             </template>
           </el-dropdown-item>
-          <el-dropdown-item @click="rightDelete(rightClickEmail.emailId)">
+          <el-dropdown-item v-if="props.type === 'all-email' && rightClickEmail.type === 0 && hasPerm('setting:set') && rightClickEmail.sendEmail?.includes('@')" @click="emit('block-sender-domain',rightClickEmail.sendEmail)">
+            <div class="right-dropdown-item"><Icon icon="mingcute:shield-line" width="18" height="18"/><span>{{ t('allMailBlockDomain') }}</span></div>
+          </el-dropdown-item>
+          <el-dropdown-item v-if="props.type === 'all-email' && rightClickEmail.sendEmail" @click="handleSearch('sendEmail',rightClickEmail.sendEmail)"><div class="right-dropdown-item"><Icon icon="mingcute:search-line" width="18" height="18"/><span>{{t('allMailSearchSenderAddress')}}</span></div></el-dropdown-item>
+          <el-dropdown-item v-if="props.type === 'all-email' && rightClickEmail.sendEmail" @click="copySenderAddress"><div class="right-dropdown-item"><Icon icon="mingcute:copy-line" width="18" height="18"/><span>{{t('allMailCopySender')}}</span></div></el-dropdown-item>
+          <el-dropdown-item v-if="props.type === 'all-email' && rightClickEmail.toEmail" @click="copyRecipientAddress"><div class="right-dropdown-item"><Icon icon="mingcute:copy-line" width="18" height="18"/><span>{{t('allMailCopyRecipient')}}</span></div></el-dropdown-item>
+          <el-dropdown-item v-if="hasPerm(props.type === 'all-email' ? 'all-email:delete' : 'email:delete')" @click="rightDelete(rightClickEmail)">
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="mingcute:delete-2-line" width="18" height="18" />
-                <span>{{t('delete')}}</span>
+                <span>{{t(props.type === 'all-email' ? 'allMailDelete' : 'delete')}}</span>
               </div>
             </template>
           </el-dropdown-item>
@@ -229,11 +286,13 @@
 
 <script setup>
 import {Icon} from "@iconify/vue";
+import {rightEdgePopper} from '@/config/toolbar-popper.js'
 import skeletonBlock from "@/components/email-scroll/skeleton/index.vue"
 import {computed, onActivated, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
 import {useEmailStore} from "@/store/email.js";
 import {useUiStore} from "@/store/ui.js";
 import {useSettingStore} from "@/store/setting.js";
+import {hasPerm} from "@/perm/perm.js";
 import {sleep} from "@/utils/time-utils.js"
 import {fromNow} from "@/utils/day.js";
 import {useI18n} from "vue-i18n";
@@ -241,6 +300,8 @@ import {ElMessage} from "element-plus";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
 import { UseVirtualList } from '@vueuse/components'
 import { useScroll } from '@vueuse/core'
+import { emailPreviewText } from '@/utils/email-html'
+import { senderLabel } from '@/utils/sender-name.js'
 
 const props = defineProps({
   getEmailList: Function,
@@ -292,7 +353,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['jump', 'refresh-before', 'delete-draft', 'right-search'])
+const emit = defineEmits(['jump', 'refresh-before', 'delete-draft', 'right-search','block-sender-domain','block-selected-sender-domains','create-mailbox'])
 const {t} = useI18n()
 const settingStore = useSettingStore()
 const uiStore = useUiStore();
@@ -302,7 +363,7 @@ const followLoading = ref(false);
 const noLoading = ref(false);
 const emailList = reactive([])
 const expandList = reactive([])
-const total = ref(0);
+const total = ref(props.type === 'all-email' ? null : 0);
 const checkAll = ref(false);
 const isIndeterminate = ref(false);
 const scroll = ref(null)
@@ -311,6 +372,8 @@ let scrollTop = 0
 const latestEmail = ref(null)
 const scrollbarRef = ref(null)
 let reqLock = false
+let queuedRefresh = false
+let disposed = false
 let isMobile = ref(innerWidth < 1367)
 let skeletonRows = 0
 const timePaddingRight = ref('');
@@ -320,6 +383,16 @@ const dropdownCloseLock = ref(false);
 const dropdownShow = ref(false);
 const rightClickEmail = ref({});
 const checkedEmailCount = ref(0);
+const selectedSenderDomains = computed(() => {
+  if (props.type !== 'all-email') return [];
+  return [...new Set(emailList
+    .filter(item => item.checked && Number(item.type) === 0 && typeof item.sendEmail === 'string' && /^[^@\s]+@[^@\s]+$/.test(item.sendEmail))
+    .map(item => item.sendEmail.trim().slice(item.sendEmail.lastIndexOf('@') + 1).toLowerCase())
+    .filter(Boolean))];
+});
+const dragSelection = reactive({active:false});
+let dragCandidate = null;
+let suppressRowClickUntil = 0;
 let timer = null
 const position = ref(
     DOMRect.fromRect({
@@ -366,8 +439,55 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
   clearInterval(timer)
+  stopDragSelection()
 })
+
+onMounted(() => {
+  document.addEventListener('pointermove', handleDragPointerMove, {passive:false});
+  document.addEventListener('pointerup', stopDragSelection);
+  document.addEventListener('pointercancel', stopDragSelection);
+  window.addEventListener('blur', stopDragSelection);
+})
+
+function beginDragSelection(event,item) {
+  if (props.type !== 'all-email' || event.pointerType !== 'mouse' || event.button !== 0 || !item || item.expand) return;
+  if (event.target.closest('button,a,input,textarea,select,.el-checkbox,.pc-star,.code-chip,[role="button"]')) return;
+  dragCandidate = {id:item.emailId, checked:!!item.checked, x:event.clientX, y:event.clientY, pointerId:event.pointerId};
+}
+
+function handleDragPointerMove(event) {
+  if (!dragCandidate || event.pointerId !== dragCandidate.pointerId) return;
+  if (!dragSelection.active) {
+    if (Math.hypot(event.clientX-dragCandidate.x,event.clientY-dragCandidate.y) < 5) return;
+    dragSelection.active = true;
+    setDragSelected(dragCandidate.id,!dragCandidate.checked);
+  }
+  event.preventDefault();
+  const row = document.elementFromPoint(event.clientX,event.clientY)?.closest('.email-row.all-email[data-email-id]');
+  if (row) setDragSelected(Number(row.dataset.emailId),!dragCandidate.checked);
+}
+
+function setDragSelected(emailId,checked) {
+  const item = emailList.find(email => Number(email.emailId) === Number(emailId));
+  if (item) item.checked = checked;
+}
+
+function stopDragSelection() {
+  if (dragSelection.active) suppressRowClickUntil = Date.now()+300;
+  dragSelection.active = false;
+  dragCandidate = null;
+}
+
+function handleRowClick(event,item) {
+  if (Date.now() < suppressRowClickUntil) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  jumpDetails(item);
+}
 
 getEmailList()
 
@@ -542,6 +662,10 @@ function getSkeletonRows() {
   skeletonRows = emailList.length
 }
 
+const canToggleAccount = computed(() => {
+  return props.showAccountIcon && settingStore.settings.manyEmail === 0 && hasPerm('account:query')
+})
+
 const accountShow = computed(() => {
   return uiStore.accountShow && settingStore.settings.manyEmail === 0
 })
@@ -549,15 +673,7 @@ const accountShow = computed(() => {
 function htmlToText(email) {
   if (email.content) {
 
-    const tempDiv = document.createElement('div');
-
-    tempDiv.innerHTML = email.content.replace(
-        /<(img|iframe|object|embed|video|audio|source|link)[^>]*>/gi, ''
-    );
-
-    const scriptsAndStyles = tempDiv.querySelectorAll('script, style, title');
-    scriptsAndStyles.forEach(el => el.remove());
-    let text = tempDiv.textContent || tempDiv.innerText || '';
+    let text = emailPreviewText(email.content);
     text = text.replace(/\s+/g, ' ').trim();
     return cleanSpace(text)
   }
@@ -617,58 +733,69 @@ function changeAccountShow() {
   uiStore.accountShow = !uiStore.accountShow;
 }
 
-const handleRead = () => {
-  const emailIds = getSelectedMailsIds();
-  props.emailRead(emailIds);
-  localRead(emailIds);
+const reading = ref(false)
+
+function handleRead() {
+  return markRead(emailList.filter(item => item.checked))
 }
 
 function emailRead(emailId) {
-  props.emailRead([emailId])
-  localRead([emailId]);
+  return markRead(emailList.filter(item => item.emailId === emailId))
 }
 
-function localRead(emailIds) {
-  emailIds.forEach(emailId => {
-    const index = emailList.findIndex(email => email.emailId === emailId);
-    if (index > -1) {
-      emailList[index].unread = EmailUnreadEnum.READ;
-      emailList[index].checked = false;
+async function markRead(items) {
+  if (reading.value || !items.length) return
+  const ids = items.filter(item => item.unread === EmailUnreadEnum.UNREAD).map(item => item.emailId)
+  reading.value = true
+  try {
+    if (ids.length) await props.emailRead(ids)
+    for (const item of items) {
+      item.unread = EmailUnreadEnum.READ
+      item.checked = false
     }
-  })
+  } catch {
+    // The request interceptor reports the failure. Keep the selection for retry.
+  } finally {
+    reading.value = false
+  }
 }
 
-function rightDelete(emailId) {
-
-  if (props.type === 'all-email') {
-    ElMessageBox.confirm(t('delOneEmailConfirm'), {
-      confirmButtonText: t('confirm'),
-      cancelButtonText: t('cancel'),
-      type: 'warning'
-    }).then(() => {
-      props.emailDelete([emailId]).then(() => {
-        ElMessage({
-          message: t('delSuccessMsg'),
-          type: 'success',
-          plain: true
-        })
-        emailStore.deleteIds = [emailId];
-      })
-    })
-    return;
+async function rightDelete({ emailId, isDraft }) {
+  if (isDraft || props.type === 'all-email') {
+    try {
+      await ElMessageBox.confirm(t(isDraft ? 'deleteDraftConfirm' : 'delOneEmailConfirm'), {
+        confirmButtonText: t('confirm'),
+        cancelButtonText: t('cancel'),
+        type: 'warning'
+      });
+    } catch {
+      return;
+    }
   }
-  props.emailDelete([emailId]).then(() => {
-    ElMessage({
-      message: t('delSuccessMsg'),
-      type: 'success',
-      plain: true
-    })
-    emailStore.deleteIds = [emailId];
-  })
+  try {
+    await props.emailDelete([emailId]);
+    ElMessage({ message: t('delSuccessMsg'), type: 'success', plain: true });
+    if (!isDraft) emailStore.deleteIds = [emailId];
+  } catch (error) {
+    if (isDraft) ElMessage.error(t('deleteDraftFailed'));
+    else throw error;
+  }
 }
 
 function handleSearch(type, value) {
   emit('right-search', type, value);
+}
+async function copySenderAddress(){
+  await copyAddress(rightClickEmail.value.sendEmail);
+}
+async function copyRecipientAddress(){
+  await copyAddress(rightClickEmail.value.toEmail);
+}
+async function copyAddress(address){
+  const value=String(address || '').trim();
+  if(!value)return;
+  try{await navigator.clipboard.writeText(value);ElMessage({message:t('copySuccessMsg'),type:'success',plain:true});}
+  catch{ElMessage({message:t('copyFailMsg'),type:'error',plain:true});}
 }
 
 function handleDelete() {
@@ -697,6 +824,7 @@ function handleDelete() {
 }
 
 function deleteEmail(emailIds) {
+  const previousLength = emailList.length;
   emailIds.forEach(emailId => {
     emailList.forEach((item, index) => {
       if (emailId === item.emailId) {
@@ -704,6 +832,14 @@ function deleteEmail(emailIds) {
       }
     })
   })
+  const removed = previousLength - emailList.length;
+  if (props.type === 'all-email' && removed) {
+    if (total.value !== null) total.value = Math.max(0, total.value - removed);
+    if (!emailList.length || reqLock) {
+      refreshList();
+      return;
+    }
+  }
   if (emailList.length < queryParam.size && !noLoading.value) {
     getEmailList()
   }
@@ -730,7 +866,7 @@ function addItem(email) {
       latestEmail.value = email
     }
 
-    total.value++
+    if (total.value !== null) total.value++
     return true;
   }
 
@@ -751,7 +887,7 @@ function addItem(email) {
     latestEmail.value = email
   }
 
-  total.value++
+  if (total.value !== null) total.value++
   return true;
 }
 
@@ -794,8 +930,8 @@ function jumpDetails(email) {
 
 
 function getEmailList(refresh = false) {
-
-  if (reqLock) return;
+  if (disposed) return;
+  if (reqLock) { if (refresh) queuedRefresh = true; return; }
 
   let emailId = emailList.length > 0 ? emailList.at(-1).emailId : 0;
 
@@ -820,14 +956,8 @@ function getEmailList(refresh = false) {
   } else {
     followLoading.value = !refresh;
   }
-  let start = Date.now();
-
-  props.getEmailList(emailId, queryParam.size).then(async data => {
-    let end = Date.now();
-    let duration = end - start;
-    if (duration < 300 && !emailId) {
-        await sleep(300 - duration)
-    }
+  props.getEmailList(emailId, queryParam.size).then(data => {
+    if (queuedRefresh || disposed) return;
     firstLoad.value = false
 
     let list = data.list.map(item => ({
@@ -840,7 +970,7 @@ function getEmailList(refresh = false) {
       emailList.length = 0
     }
 
-    latestEmail.value = data.latestEmail
+    if (data.latestEmail) latestEmail.value = data.latestEmail
 
     handleList(list);
     emailList.push(...list);
@@ -849,10 +979,11 @@ function getEmailList(refresh = false) {
     noLoading.value = data.list.length < queryParam.size;
     followLoading.value = data.list.length >= queryParam.size;
 
-    total.value = data.total;
-  }).finally(() => {
+    if (data.total != null && Number.isFinite(Number(data.total))) total.value = Number(data.total);
+  }).catch(() => { /* The request interceptor displays the error. */ }).finally(() => {
     loading.value = false
     reqLock = false
+    if (queuedRefresh) { queuedRefresh = false; getEmailList(true); }
   })
 }
 
@@ -869,13 +1000,15 @@ function handleList(list) {
       8: { icon: 'mingcute:close-circle-fill', color: '#F56C6C', content: t('bounced') },
       4: { icon: 'mingcute:warning-fill',      color: '#FBBD08', content: t('complained') },
       5: { icon: 'mingcute:time-fill',         color: '#FBBD08', content: t('delayed') },
-      7: { icon: 'mingcute:question-fill',     color: '#FBBD08', content: t('noRecipient') },
+      7: { icon: 'mingcute:user-x-line',       color: 'var(--el-color-warning)', content: t('noRecipient') },
     };
 
     if (email.isDel) {
       email.isDelContent = t('selectDeleted');
     }
-    email.statusIcon = statusIconMap[email.status];
+    email.statusIcon = statusIconMap[email.status] || { icon: 'mingcute:mail-line', color: 'var(--el-text-color-secondary)', content: t('unknownMailStatus') };
+    if (email.isDraft) email.statusIcon = { icon:'mingcute:edit-2-line',color:'var(--el-color-warning)',content:t('draftLabel') };
+    else if (props.type === 'outbox') email.statusIcon = {...email.statusIcon,icon:'mingcute:send-line'};
   })
 }
 
@@ -890,6 +1023,7 @@ function refresh() {
 function refreshList() {
   checkAll.value = false;
   isIndeterminate.value = false;
+  if (props.type === 'all-email') total.value = null;
   getEmailList(true);
 }
 
@@ -1001,6 +1135,19 @@ function loadData() {
     min-height: 68px;
     padding: 10px 0;
     align-items: flex-start;
+    &.is-drag-selecting {
+      user-select: none;
+      cursor: crosshair;
+    }
+
+    .email-sender {
+      align-self: start;
+      align-items: start;
+
+      .name {
+        min-width: 0;
+      }
+    }
 
     /* 在中间宽度（开发者工具打开 / 非全屏），保持双列但让左列缩小，不要切换为单列 */
     .title, .title.title-column {
@@ -1055,16 +1202,25 @@ function loadData() {
         flex: none;
       }
 
-      span:first-child {
+      .address-kind {
         flex-shrink: 0;
         display: flex;
         align-items: center;
       }
 
-      span:last-child {
+      .address-text {
+        min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+
+      .copy-address {
+        flex-shrink: 0;
+        width: 24px;
+        height: 24px;
+        color: var(--el-text-color-secondary);
+        @media (pointer: coarse) { width: 32px; height: 32px; }
       }
     }
   }
@@ -1147,9 +1303,19 @@ function loadData() {
         }
 
         > span:first-child {
+          display: flex;
+          align-items: center;
+          min-width: 0;
           overflow: hidden;
           white-space: nowrap;
           text-overflow: ellipsis;
+        }
+
+        .sender-display-name {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
 
         .name-skeleton {
@@ -1319,54 +1485,52 @@ function loadData() {
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 16px;
-  padding: 6px 16px;
+  min-height: 42px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
+  font-size: 18px;
 
   .header-left {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
     position: relative;
-    gap: 10px;
-    padding-left: 4px;
+    gap: 16px;
     min-width: 0;
     overflow: hidden;
     color: var(--el-text-color-primary);
   }
 
   .header-right {
-    display: grid;
-    grid-template-columns: auto auto;
-    align-items: start;
-    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 16px;
     color: var(--el-text-color-secondary);
 
     .email-count {
       white-space: nowrap;
-      margin-top: 6px;
       font-size: 13px;
     }
   }
 
-  .icon {
-    font-size: 18px;
+  .icon,
+  :slotted(.icon) {
+    flex-shrink: 0;
     cursor: pointer;
     color: var(--el-text-color-secondary);
-    transition: all 0.2s ease;
-    padding: 4px;
-    border-radius: var(--xi-radius-sm);
-    
-    &:hover {
-      color: var(--el-color-primary);
-      background: var(--el-color-primary-light-9);
-    }
-  }
+    transition: color 0.15s;
+    outline: none;
 
-  .more-icon {
-    margin-top: 6px;
-    margin-left: 14px;
+    &:hover { color: var(--el-text-color-primary); }
   }
+}
+
+.header-tools { display: inline-flex; align-items: center; gap: var(--mobile-toolbar-gap, 12px); flex-shrink: 0; }
+.mail-overflow { display: none; }
+@media (max-width: 767px) {
+  .admin-mail-toolbar .mail-overflow { display: inline-flex; }
+  .admin-mail-toolbar .selection-action { display: none; }
 }
 
 .del-status {
@@ -1385,6 +1549,8 @@ function loadData() {
   align-items: center;
   gap: 8px;
   line-height: 1;
+
+  span { white-space: nowrap; }
 
   svg {
     flex: 0 0 18px;

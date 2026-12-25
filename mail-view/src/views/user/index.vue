@@ -1,52 +1,103 @@
 <template>
   <div class="user-box">
     <div class="header-actions">
-      <el-tooltip :content="$t('addUser')" placement="top">
-        <Icon class="icon" icon="mingcute:add-line" width="18" height="18" @click="openAdd"/>
-      </el-tooltip>
       <div class="search">
-        <el-input
-            v-model="params.email"
-            class="search-input"
-            :placeholder="$t('searchByEmail')"
-        >
-        </el-input>
+        <el-input v-model="params.email" class="search-input" :placeholder="$t('searchByEmail')" @keyup.enter="search" />
       </div>
-      <el-select v-model="params.status" placeholder="Select" class="status-select"
-                 :style="`width: ${locale === 'en' ? 95 : 80 }px`">
-        <el-option :key="-1" :label="$t('all')" :value="-1"/>
-        <el-option :key="0" :label="$t('active')" :value="0"/>
-        <el-option :key="1" :label="$t('banned')" :value="1"/>
-        <el-option :key="-2" :label="$t('deleted')" :value="-2"/>
-      </el-select>
-      <el-tooltip :content="$t('searchAction')" placement="top">
-        <Icon class="icon" icon="mingcute:search-line" @click="search" width="18" height="18"/>
-      </el-tooltip>
-      <el-tooltip :content="$t('sortByTime')" placement="top">
-        <Icon class="icon" @click="changeTimeSort" icon="mingcute:sort-descending-line"
-              v-if="params.timeSort === 1" width="18" height="18"/>
-        <Icon class="icon" @click="changeTimeSort" icon="mingcute:sort-ascending-line" v-else width="18"
-              height="18"/>
-      </el-tooltip>
-      <el-tooltip :content="$t('sortByLogin')" placement="top">
-        <Icon class="icon" @click="changeLoginSort" icon="mingcute:time-line" width="18" height="18"
-              :style="params.loginSort ? 'color: var(--el-color-primary)' : ''" />
-      </el-tooltip>
-      <el-tooltip :content="$t('refresh')" placement="top">
-        <Icon class="icon" icon="mingcute:refresh-2-line" width="18" height="18" @click="refresh"/>
-      </el-tooltip>
-      <el-tooltip :content="$t('batchBan')" placement="top">
-        <Icon class="icon" icon="mingcute:forbid-circle-line" width="18" height="18" @click="batchBan"/>
-      </el-tooltip>
-      <el-tooltip :content="$t('batchEnable')" placement="top">
-        <Icon class="icon" icon="mingcute:check-circle-line" width="18" height="18" @click="batchEnable"/>
-      </el-tooltip>
-      <el-tooltip :content="$t('batchRestore')" placement="top">
-        <Icon class="icon" icon="mingcute:restore-line" width="18" height="18" @click="batchRestoreUsers"/>
-      </el-tooltip>
-      <el-tooltip :content="$t('delete')" placement="top">
-        <Icon class="icon" icon="mingcute:delete-2-line" width="18" height="18" @click="delUser"/>
-      </el-tooltip>
+      <div class="user-tools page-action-strip">
+        <el-tooltip :content="$t('addUser')" placement="top">
+          <button type="button" class="xi-icon-button" :aria-label="$t('addUser')" @click="openAdd" >
+            <Icon icon="mingcute:add-line" width="18" height="18" />
+          </button>
+        </el-tooltip>
+        <el-tooltip :content="$t('searchAction')" placement="top">
+          <button type="button" class="xi-icon-button" :aria-label="$t('searchAction')" @click="search" >
+            <Icon icon="mingcute:search-line" width="18" height="18" />
+          </button>
+        </el-tooltip>
+        <el-tooltip :content="$t('sortByTime')" placement="top">
+          <button type="button" class="xi-icon-button" :aria-label="$t('sortByTime')" @click="changeTimeSort" >
+            <Icon :icon="params.timeSort === 1 ? 'mingcute:sort-descending-line' : 'mingcute:sort-ascending-line'" width="18" height="18" />
+          </button>
+        </el-tooltip>
+        <el-tooltip :content="$t('sortByLogin')" placement="top">
+          <button type="button" class="xi-icon-button" :aria-label="$t('sortByLogin')" @click="changeLoginSort" :class="{ 'is-active': params.loginSort }">
+            <Icon icon="mingcute:time-line" width="18" height="18" />
+          </button>
+        </el-tooltip>
+        <el-tooltip :content="$t('refresh')" placement="top">
+          <button type="button" class="xi-icon-button" :aria-label="$t('refresh')" @click="refresh" >
+            <Icon icon="mingcute:refresh-2-line" width="18" height="18" />
+          </button>
+        </el-tooltip>
+        <div class="user-batch-tools">
+          <el-tooltip :content="$t('batchBan')" placement="top">
+            <button type="button" class="xi-icon-button" :aria-label="$t('batchBan')" @click="batchBan" >
+              <Icon icon="mingcute:forbid-circle-line" width="18" height="18" />
+            </button>
+          </el-tooltip>
+          <el-tooltip :content="$t('batchEnable')" placement="top">
+            <button type="button" class="xi-icon-button" :aria-label="$t('batchEnable')" @click="batchEnable" >
+              <Icon icon="mingcute:check-circle-line" width="18" height="18" />
+            </button>
+          </el-tooltip>
+          <el-tooltip :content="$t('batchRestore')" placement="top">
+            <button type="button" class="xi-icon-button" :aria-label="$t('batchRestore')" @click="batchRestoreUsers" >
+              <Icon :icon="restoreUserIcon" width="18" height="18" />
+            </button>
+          </el-tooltip>
+          <el-tooltip :content="$t('delete')" placement="top">
+            <button type="button" class="xi-icon-button" :aria-label="$t('delete')" @click="delUser" >
+              <Icon icon="mingcute:delete-2-line" width="18" height="18" />
+            </button>
+          </el-tooltip>
+        </div>
+        <el-dropdown class="user-batch-menu" trigger="click" placement="bottom-end">
+          <button type="button" class="user-batch-trigger" :aria-label="$t('userBatchActions')">
+            <Icon icon="mingcute:more-1-line" width="18" height="18" />
+            <span>
+              {{ $t('userBatchActions') }}
+            </span>
+            <Icon icon="mingcute:down-small-line" width="16" height="16" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item @click="batchBan">
+                <div class="user-menu-item">
+                  <Icon icon="mingcute:forbid-circle-line" width="18" height="18" />
+                  <span>
+                    {{ $t('batchBan') }}
+                  </span>
+                </div>
+              </el-dropdown-item>
+              <el-dropdown-item @click="batchEnable">
+                <div class="user-menu-item">
+                  <Icon icon="mingcute:check-circle-line" width="18" height="18" />
+                  <span>
+                    {{ $t('batchEnable') }}
+                  </span>
+                </div>
+              </el-dropdown-item>
+              <el-dropdown-item @click="batchRestoreUsers">
+                <div class="user-menu-item">
+                  <Icon :icon="restoreUserIcon" width="18" height="18" />
+                  <span>
+                    {{ $t('batchRestore') }}
+                  </span>
+                </div>
+              </el-dropdown-item>
+              <el-dropdown-item @click="delUser">
+                <div class="user-menu-item">
+                  <Icon icon="mingcute:delete-2-line" width="18" height="18" />
+                  <span>
+                    {{ $t('delete') }}
+                  </span>
+                </div>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
     </div>
     <el-scrollbar ref="scrollbarRef" class="scrollbar">
       <div>
@@ -59,29 +110,29 @@
             :empty-text="first ? '' : null"
             :data="users"
             :preserve-expanded-content="preserveExpanded"
+            class="users-table"
             style="width: 100%;"
             ref="tableRef"
             @cell-contextmenu="handleContextmenu"
             :cell-class-name="cellClassName"
         >
-          <el-table-column :width="expandWidth" type="selection" :selectable="row => row.type !== 0" />
+          <el-table-column fixed="left" :width="expandWidth" type="selection" :selectable="row => row.type !== 0" />
           <el-table-column show-overflow-tooltip :tooltip-formatter="tableRowFormatter" :label="$t('tabEmailAddress')"
                            :min-width="emailWidth">
             <template #default="props">
               <div style="display: flex;gap: 5px">
                 <div class="email-row">{{ props.row.email }}</div>
-                <el-tag type="warning" v-if="props.row.username">L</el-tag>
               </div>
             </template>
           </el-table-column>
-          <el-table-column :formatter="formatterReceive" label-class-name="receive" column-key="receive"
+          <el-table-column :formatter="formatterReceive" label-class-name="receive" column-key="receive" filter-class-name="user-list-filter"
                            :filtered-value="filteredValue" :filters="filters" :width="receiveWidth"
                            :label="$t('tabReceived')"
                            prop="receiveEmailCount"/>
-          <el-table-column :formatter="formatterSend" label-class-name="send" column-key="send"
+          <el-table-column :formatter="formatterSend" label-class-name="send" column-key="send" filter-class-name="user-list-filter"
                            :filtered-value="filteredValue" :filters="filters" v-if="sendNumShow" :label="$t('tabSent')"
                            prop="sendEmailCount"/>
-          <el-table-column :formatter="formatterAccount" label-class-name="account" column-key="account"
+          <el-table-column :formatter="formatterAccount" label-class-name="account" column-key="account" filter-class-name="user-list-filter"
                            :filtered-value="filteredValue" :filters="filters" v-if="accountNumShow"
                            :label="$t('tabMailboxes')"
                            prop="accountCount"/>
@@ -95,21 +146,40 @@
               {{ props.row.activeTime ? tzDayjs(props.row.activeTime).format('YYYY-MM-DD HH:mm') : $t('neverLogin') }}
             </template>
           </el-table-column>
-          <el-table-column v-if="statusShow" min-width="60px" :label="$t('tabStatus')" prop="status">
+          <el-table-column v-if="statusShow" min-width="84" :label="$t('tabStatus')" prop="status"
+                           column-key="status" :filters="statusFilters"
+                           :filtered-value="selectedFilters.status" label-class-name="user-filter-heading"
+                           filter-class-name="user-list-filter">
             <template #default="props">
               <el-tag disable-transitions v-if="props.row.isDel === 1" type="info">{{ $t('deleted') }}</el-tag>
               <el-tag disable-transitions v-else-if="props.row.status === 0" type="primary">{{ $t('active') }}</el-tag>
               <el-tag disable-transitions v-else-if="props.row.status === 1" type="danger">{{ $t('banned') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column v-if="typeShow" :label="$t('tabRole')" min-width="140" prop="type">
+          <el-table-column v-if="typeShow" :label="$t('tabRole')" min-width="140" prop="type"
+                           column-key="roleId" :filters="roleFilters"
+                           :filtered-value="selectedFilters.roleId" label-class-name="user-filter-heading"
+                           filter-class-name="user-list-filter">
             <template #default="props">
               <div class="type">
                 {{ toRoleName(props.row.type) }}
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('tabSetting')" :width="settingWidth">
+          <el-table-column :label="$t('adminProviderFilter')" min-width="125"
+                           column-key="provider" :filters="providerFilters"
+                           :filtered-value="selectedFilters.provider" label-class-name="user-filter-heading"
+                           filter-class-name="user-list-filter">
+            <template #default="props">
+              <div v-if="props.row.oauthBindings?.length" class="user-binding-icons">
+                <el-tooltip v-for="binding in props.row.oauthBindings" :key="binding.provider" :content="providerName(binding.provider) + (binding.displayName ? ' · ' + binding.displayName : '')">
+                  <button type="button" class="user-binding-button" :aria-label="$t('adminBindingDetails') + ' ' + providerName(binding.provider)" @click="openDetails(props.row)"><img :src="providerLogo(binding.provider)" :alt="providerName(binding.provider)" width="18" height="18" /></button>
+                </el-tooltip>
+              </div>
+              <span v-else class="user-binding-empty">{{ $t('oauthUnbound') }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column fixed="right" class-name="users-actions-column" :label="$t('tabSetting')" :width="settingWidth">
             <template #default="props">
               <el-button size="small" type="primary" v-if="(props.row.type === 0 && userStore.user.type !== 0)" >{{ $t('action') }}</el-button>
               <el-dropdown v-else >
@@ -161,10 +231,15 @@
         </div>
       </div>
     </el-scrollbar>
-    <el-dialog class="dialog" v-model="setPwdShow" :title="$t('changePassword')" @closed="resetUserForm">
+    <el-dialog class="dialog" v-model="setPwdShow" :title="$t('changePassword')" width="min(420px, calc(100vw - 32px))" @closed="resetUserForm">
       <div class="dialog-box">
-        <el-input v-model="userForm.password" type="password" :placeholder="$t('newPassword')" autocomplete="off">
-        </el-input>
+        <div class="password-input-row">
+          <el-input v-model="userForm.password" type="password" show-password :placeholder="$t('newPassword')" autocomplete="new-password" :disabled="settingLoading"/>
+          <el-tooltip :content="$t('randomPassword')" placement="top" :trigger-keys="[]">
+            <button type="button" class="xi-icon-button" :aria-label="$t('randomPassword')" :disabled="settingLoading" @click="userForm.password=createRandomPassword()"><Icon icon="mingcute:refresh-2-line" width="16" height="16"/></button>
+          </el-tooltip>
+        </div>
+        <PasswordRequirements :value="userForm.password || ''"/>
         <el-button class="btn" type="primary" :loading="settingLoading" @click="updatePwd"
         >{{ $t('save') }}
         </el-button>
@@ -181,7 +256,7 @@
         </el-button>
       </div>
     </el-dialog>
-    <el-dialog v-model="showAdd" :title="$t('addUser')">
+    <el-dialog v-model="showAdd" :title="$t('addUser')" width="min(420px, calc(100vw - 32px))">
       <div class="add-user-form">
         <div class="add-user-field">
           <label class="add-user-label">{{ $t('emailAccount') }}</label>
@@ -189,23 +264,37 @@
         </div>
         <div class="add-user-field">
           <label class="add-user-label">{{ $t('select') }}</label>
-          <el-select v-model="addForm.suffix" style="width: 100%">
+          <el-select v-model="addForm.suffix" filterable :aria-label="$t('selectEmailSuffix')" style="width: 100%">
             <el-option v-for="item in domainList" :key="item" :label="item" :value="item"/>
           </el-select>
         </div>
         <div class="add-user-field">
           <label class="add-user-label">{{ $t('password') }}</label>
-          <el-input type="password" v-model="addForm.password" :placeholder="$t('password')" show-password />
+          <div class="password-input-row">
+            <el-input type="password" v-model="addForm.password" :placeholder="$t('password')" show-password autocomplete="new-password" :disabled="addLoading"/>
+            <el-tooltip :content="$t('randomPassword')" placement="top" :trigger-keys="[]">
+              <button type="button" class="xi-icon-button" :aria-label="$t('randomPassword')" :disabled="addLoading" @click="addForm.password=createRandomPassword()"><Icon icon="mingcute:refresh-2-line" width="16" height="16"/></button>
+            </el-tooltip>
+          </div>
         </div>
+        <PasswordRequirements :value="addForm.password || ''"/>
         <div class="add-user-field">
           <label class="add-user-label">{{ $t('perm') }}</label>
           <el-select v-model="addForm.type" :placeholder="$t('perm')" style="width: 100%">
             <el-option v-for="item in roleList" :label="item.name" :value="item.roleId" :key="item.roleId"/>
           </el-select>
         </div>
-        <div class="add-user-preview" v-if="addForm.email">
-          <Icon icon="mingcute:mail-line" width="13" height="13" />
-          <span>{{ addForm.email }}{{ addForm.suffix }}</span>
+        <div class="add-user-preview" v-if="addForm.email||addForm.password">
+          <button v-if="addForm.email" type="button" class="add-user-preview-row" :aria-label="$t('copy')+' '+$t('emailAccount')" :title="$t('clickToCopy')" @click="copyCredential(addForm.email+addForm.suffix)">
+            <Icon icon="mingcute:mail-line" width="14" height="14"/>
+            <span class="credential-copy"><small>{{ $t('emailAccount') }}</small><span class="credential-value">{{ addForm.email }}{{ addForm.suffix }}</span></span>
+            <Icon icon="mingcute:copy-2-line" width="14" height="14"/>
+          </button>
+          <button v-if="addForm.password" type="button" class="add-user-preview-row" :aria-label="$t('copy')+' '+$t('password')" :title="$t('clickToCopy')" @click="copyCredential(addForm.password)">
+            <Icon icon="mingcute:lock-line" width="14" height="14"/>
+            <span class="credential-copy"><small>{{ $t('password') }}</small><span class="credential-value">{{ addForm.password }}</span></span>
+            <Icon icon="mingcute:copy-2-line" width="14" height="14"/>
+          </button>
         </div>
         <el-button class="btn" type="primary" @click="submit" :loading="addLoading">{{ $t('add') }}</el-button>
       </div>
@@ -248,13 +337,18 @@
     </el-dialog>
     <el-dialog class="account-dialog" v-model="detailsShow" :title="t('userDetails')"  >
       <div class="details">
-        <div v-if="userDetails.displayId"><span class="details-item-title">{{ $t('displayId') }}:</span><span style="font-family: monospace; font-size: 13px; letter-spacing: 0.5px;">{{ userDetails.displayId }}</span></div>
-        <div v-if="userDetails.username"><span class="details-item-title">LinuxDo:</span>
-          <el-avatar :src="userDetails.avatar" :size="30" class="linuxdo-avatar"  />
-          <span style="margin: 0 10px">用户名：{{userDetails.username}}</span>
-          <span>
-                    等级：<el-tag type="success">{{userDetails.trustLevel}}</el-tag>
-                  </span>
+        <div v-if="userDetails.displayId"><span class="details-item-title">{{ $t('displayId') }}:</span><span class="user-details-id">{{ userDetails.displayId }}</span></div>
+        <div class="user-binding-details">
+          <span class="details-item-title">{{ $t('adminProviderFilter') }}:</span>
+          <span v-if="!userDetails.oauthBindings?.length" class="user-binding-empty">{{ $t('adminNoBindings') }}</span>
+          <div v-else class="user-binding-list">
+            <span v-for="binding in userDetails.oauthBindings" :key="binding.provider" class="user-binding-detail">
+              <img :src="providerLogo(binding.provider)" :alt="providerName(binding.provider)" width="18" height="18" />
+              <strong>{{ providerName(binding.provider) }}</strong>
+              <span>{{ binding.displayName || $t('oauthBound') }}</span>
+              <small>{{ binding.createTime ? tzDayjs(binding.createTime).format('YYYY-MM-DD HH:mm') : $t('unknown') }}</small>
+            </span>
+          </div>
         </div>
         <div v-if="!sendNumShow"><span
             class="details-item-title">{{ $t('tabSent') }}:</span>{{ userDetails.sendEmailCount }}
@@ -387,7 +481,7 @@
 </template>
 
 <script setup>
-import {defineOptions, h, reactive, ref, watch} from 'vue'
+import {computed, defineOptions, h, reactive, ref, watch} from 'vue'
 import {
   userList,
   userDelete,
@@ -411,12 +505,26 @@ import {isEmail} from "@/utils/verify-utils.js";
 import {useRoleStore} from "@/store/role.js";
 import {useUserStore} from "@/store/user.js";
 import {useI18n} from 'vue-i18n';
+import { OAUTH_PROVIDERS } from '@/config/oauth-providers.js';
+import {createRandomPassword, isStrongPassword} from '@/utils/password.js';
+import PasswordRequirements from '@/components/PasswordRequirements.vue';
 
 defineOptions({
   name: 'user'
 })
 
 const {t, locale} = useI18n();
+const restoreUserIcon = {
+  width: 24,
+  height: 24,
+  body: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 3v5h5M3 8a10 10 0 1 1-.8 6"/>
+    <circle cx="12" cy="10" r="2.5"/>
+    <path d="M7.5 17a5 5 0 0 1 9 0"/>
+  </g>`
+}
+const providerName = id => OAUTH_PROVIDERS.find(provider => provider.id === id)?.name || id
+const providerLogo = id => OAUTH_PROVIDERS.find(provider => provider.id === id)?.logo
 const roleStore = useRoleStore()
 const userStore = useUserStore()
 const settingStore = useSettingStore()
@@ -473,7 +581,9 @@ const params = reactive({
   size: 15,
   timeSort: 0,
   loginSort: 0,
-  status: -1
+  status: -1,
+  roleId: '',
+  provider: '',
 })
 let chooseUser = {}
 const userForm = reactive({
@@ -490,7 +600,23 @@ const setPwdShow = ref(false)
 const pagerCount = ref(10)
 const settingLoading = ref(false)
 const tableLoading = ref(true)
+let userListRequest = 0
 const roleList = reactive([])
+const statusFilters = computed(() => [
+  { text: t('active'), value: '0' },
+  { text: t('banned'), value: '1' },
+  { text: t('deleted'), value: '-2' },
+])
+const roleFilters = computed(() => [
+  { text: t('admin'), value: '0' },
+  ...roleList.map(role => ({ text: role.name, value: String(role.roleId) })),
+])
+const providerFilters = OAUTH_PROVIDERS.map(({ name, id }) => ({ text: name, value: id }))
+const selectedFilters = computed(() => ({
+  status: params.status === -1 ? [] : String(params.status).split(','),
+  roleId: params.roleId === '' ? [] : String(params.roleId).split(','),
+  provider: params.provider ? params.provider.split(',') : [],
+}))
 const accountList = reactive([])
 const accountParams = reactive({
   size: 10,
@@ -511,7 +637,14 @@ if (paramsStar) {
   params.size = localParams.size
   params.timeSort = localParams.timeSort
   params.loginSort = localParams.loginSort || 0
-  params.status = localParams.status
+  params.status = localParams.status ?? -1
+  params.roleId = localParams.roleId ?? ''
+  const savedProviders = localParams.provider || ''
+  params.provider = savedProviders.split(',').filter(id => providerFilters.some(item => item.value === id)).join(',')
+  if (params.provider !== savedProviders) {
+    params.num = 1
+    localStorage.setItem('user-params', JSON.stringify(params))
+  }
 }
 
 watch(() => params, () => {
@@ -651,11 +784,16 @@ function getAccountList(loading = false) {
 }
 
 function tableFilter(e) {
-
-  if (e.send) filterItem.send = e.send
-  if (e.account) filterItem.account = e.account
-  if (e.receive) filterItem.receive = e.receive
-
+  if (e.status) params.status = e.status.join(',') || -1
+  else if (e.roleId) params.roleId = e.roleId.join(',')
+  else if (e.provider) params.provider = e.provider.join(',')
+  else {
+    if (e.send) filterItem.send = e.send
+    if (e.account) filterItem.account = e.account
+    if (e.receive) filterItem.receive = e.receive
+    return
+  }
+  search()
 }
 
 function formatterSend(e) {
@@ -739,6 +877,15 @@ function openAdd() {
   showAdd.value = true
 }
 
+async function copyCredential(value) {
+  try {
+    await navigator.clipboard.writeText(value)
+    ElMessage({message:t('copySuccessMsg'),type:'success',plain:true})
+  } catch {
+    ElMessage({message:t('copyFailMsg'),type:'error',plain:true})
+  }
+}
+
 function submit() {
 
   if (!addForm.email) {
@@ -768,9 +915,9 @@ function submit() {
     return
   }
 
-  if (addForm.password.length < 6) {
+  if (!isStrongPassword(addForm.password)) {
     ElMessage({
-      message: t('pwdLengthMsg'),
+      message: t('pwdWeakMsg'),
       type: "error",
       plain: true
     })
@@ -1029,9 +1176,9 @@ function updatePwd() {
     return
   }
 
-  if (userForm.password.length < 6) {
+  if (!isStrongPassword(userForm.password)) {
     ElMessage({
-      message: t('pwdLengthMsg'),
+      message: t('pwdWeakMsg'),
       type: 'error',
       plain: true,
     })
@@ -1067,6 +1214,8 @@ function refresh() {
   params.email = ''
   params.num = 1
   params.status = -1
+  params.roleId = ''
+  params.provider = ''
   params.timeSort = 0
   params.loginSort = 0
   getUserList();
@@ -1102,19 +1251,21 @@ function sizeChange(size) {
 }
 
 function getUserList(loading = true) {
-
+  const requestId = ++userListRequest
   tableLoading.value = loading
   const newParams = {...params}
 
-  if (newParams.status === -2) {
+  if (String(newParams.status) === '-2') {
     delete newParams.status
     newParams.isDel = 1
   }
   userList(newParams).then(data => {
+    if (requestId !== userListRequest) return
     users.value = data.list.map(item => ({...item, checkedClass: ''}))
     total.value = data.total
     scrollbarRef.value?.setScrollTop(0);
-  }).finally(() => {
+  }).catch(() => { /* The request interceptor displays the error. */ }).finally(() => {
+    if (requestId !== userListRequest) return
     tableLoading.value = false
     setTimeout(() => {
       first.value = false
@@ -1130,12 +1281,12 @@ adjustWidth()
 
 function adjustWidth() {
   const width = window.innerWidth
-  statusShow.value = width > 1090
-  createTimeShow.value = width > 1367
-  accountNumShow.value = width > 650
-  sendNumShow.value = width > 685
-  typeShow.value = width > 767
-  emailWidth.value = width > 480 ? 230 : null
+  statusShow.value = true
+  createTimeShow.value = true
+  accountNumShow.value = true
+  sendNumShow.value = true
+  typeShow.value = true
+  emailWidth.value = 230
   settingWidth.value = width < 480 ? (locale.value === 'en' ? 85 : 75) : null
   expandWidth.value = width < 480 ? 30 : 35
   pagerCount.value = width < 768 ? 7 : 11
@@ -1159,6 +1310,20 @@ function adjustWidth() {
 .el-table-filter__content {
   min-width: 0;
 }
+
+.el-table-filter.user-list-filter {
+  /* 横向滚动后，弹层定位时不能撑宽页面并触发表格重新布局。 */
+  position: fixed !important;
+}
+.user-list-filter .el-table-filter__wrap {
+  max-height: min(280px, 50dvh);
+  max-width: calc(100vw - 32px);
+  overscroll-behavior: contain;
+}
+.user-list-filter .el-checkbox__label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 </style>
 <style lang="scss" scoped>
 
@@ -1169,6 +1334,11 @@ function adjustWidth() {
 .user-box {
   overflow: hidden;
   height: 100%;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 :deep(.el-dialog) {
@@ -1204,7 +1374,7 @@ function adjustWidth() {
 .header-actions {
   padding: 10px 16px;
   display: flex;
-  gap: 12px;
+  gap: 8px 16px;
   flex-wrap: wrap;
   align-items: center;
   border-bottom: 1px solid var(--el-border-color-lighter);
@@ -1232,6 +1402,26 @@ function adjustWidth() {
   }
 }
 
+.user-tools, .user-batch-tools { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; }
+.user-tools { gap: var(--mobile-toolbar-gap, 4px); }
+.user-batch-tools { gap: 4px; padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--el-border-color-lighter); }
+.user-batch-menu { display: none; }
+.user-menu-item { display: flex; align-items: center; gap: 8px; }
+.user-batch-trigger { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-bg-color); color: var(--el-text-color-regular); font: inherit; font-size: 13px; cursor: pointer; }
+.user-batch-trigger:focus-visible { outline: 2px solid var(--el-color-primary-light-5); outline-offset: 1px; }
+@media (max-width: 767px) {
+  .header-actions { display: flex; flex-direction: column; align-items: stretch; padding: 12px; gap: 10px; }
+  .header-actions .search-input { width: 100%; }
+  .header-actions .search :deep(.el-input__wrapper) { min-height: 36px; }
+  .user-tools { flex-wrap: nowrap; }
+  .user-batch-tools { display: none; }
+  .user-batch-menu { display: inline-flex; margin-left: auto; }
+}
+@media (max-width: 359px) {
+  .user-batch-trigger { padding: 0; width: 36px; justify-content: center; }
+  .user-batch-trigger span, .user-batch-trigger > svg:last-child { display: none; }
+}
+
 .container {
   display: grid;
   grid-template-columns: 1fr;
@@ -1251,11 +1441,13 @@ function adjustWidth() {
 .scrollbar {
   width: 100%;
   overflow: auto;
-  height: calc(100% - 50px);
-  @media (max-width: 464px) {
-    height: calc(100% - 90px);
-  }
+  flex: 1;
+  min-height: 0;
 }
+
+.password-input-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.password-input-row .el-input { flex: 1; min-width: 0; }
+.password-input-row .xi-icon-button:disabled { opacity: .5; cursor: wait; }
 
 .details {
   padding: 0 10px 10px 10px;
@@ -1268,6 +1460,7 @@ function adjustWidth() {
     padding-right: 10px;
   }
 }
+.user-details-id { font:inherit; }
 
 :deep(.linuxdo-avatar) {
   position: relative !important;
@@ -1305,15 +1498,22 @@ function adjustWidth() {
   text-overflow: ellipsis;
 }
 
-.status-select {
-  :deep(.el-select__wrapper) {
-    min-height: 28px;
-  }
-}
+.user-binding-icons { display: flex; align-items: center; gap: 5px; }
+.user-binding-button { display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; background: var(--el-fill-color-light); border: 1px solid var(--el-border-color-lighter); border-radius: 7px; cursor: pointer; }
+.user-binding-button:hover, .user-binding-button:focus-visible { border-color: var(--el-color-primary); outline: none; }
+.user-binding-button img, .user-binding-detail > img { object-fit: contain; flex-shrink: 0; }
+.user-binding-empty { font-size: 12px; color: var(--el-text-color-secondary); }
+.user-binding-details { display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; column-gap:8px; min-width:0; }
+.user-binding-list { min-width:0; display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.user-binding-detail { display:inline-flex; align-items:center; gap:5px; min-width:0; max-width:100%; padding:2px 7px; border:1px solid var(--el-border-color-lighter); border-radius:6px; background:var(--el-fill-color-lighter); font-size:12px; }
+.user-binding-detail img { width:16px; height:16px; }
+.user-binding-detail strong { font-size:12px; font-weight:500; }
+.user-binding-detail > span { min-width:0; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.user-binding-detail > small { color:var(--el-text-color-secondary); font-size:11px; white-space:nowrap; }
 
 .dialog {
   .dialog-box {
-    .el-button {
+    > .el-button {
       width: 100%;
       margin-top: 15px;
     }
@@ -1341,16 +1541,20 @@ function adjustWidth() {
 
 .add-user-preview {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
+  flex-direction: column;
   background: var(--el-fill-color-light);
   border-radius: var(--el-border-radius-base);
-  font-size: 12.5px;
-  color: var(--el-color-primary);
-  font-family: monospace;
   border: 1px solid var(--el-border-color-lighter);
+  overflow: hidden;
 }
+.add-user-preview-row { display:flex;align-items:center;gap:9px;min-width:0;width:100%;padding:8px 10px;border:0;background:transparent;color:var(--el-text-color-secondary);font:inherit;text-align:start;cursor:pointer; }
+.add-user-preview-row+.add-user-preview-row { border-top:1px solid var(--el-border-color-lighter); }
+.add-user-preview-row:hover { background:var(--el-color-primary-light-9);color:var(--el-color-primary); }
+.add-user-preview-row:focus-visible { outline:2px solid var(--el-color-primary-light-5);outline-offset:-2px; }
+.add-user-preview-row>svg { flex-shrink:0; }
+.credential-copy { display:flex;flex-direction:column;gap:2px;flex:1;min-width:0; }
+.credential-copy small { font-size:11px;line-height:1.4; }
+.credential-value { font:12.5px/1.5 monospace;color:var(--el-text-color-primary);white-space:pre-wrap;overflow-wrap:anywhere; }
 
 .loading {
   position: absolute;
@@ -1411,15 +1615,7 @@ function adjustWidth() {
   text-overflow: clip;
 }
 
-:deep(.receive .cell) {
-  white-space: nowrap;
-}
-
-:deep(.send .cell) {
-  white-space: nowrap;
-}
-
-:deep(.account .cell) {
+:deep(.users-table th:is(.receive, .send, .account, .user-filter-heading) .cell) {
   white-space: nowrap;
 }
 
@@ -1430,7 +1626,7 @@ function adjustWidth() {
   }
 }
 
-:deep(.el-table th.el-table__cell>.cell.highlight) {
+:deep(.users-table th.el-table__cell > .cell.highlight) {
   color: #909399;
 }
 

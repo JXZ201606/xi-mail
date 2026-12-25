@@ -1,11 +1,14 @@
+import {ATTACHMENT_LIMIT_KEYS} from '@/config/settings-search.js'
 import {createRouter, createWebHistory} from 'vue-router'
 import NProgress from 'nprogress';
 import {useUiStore} from "@/store/ui.js";
 import {useSettingStore} from "@/store/setting.js";
 import {useServerStore} from "@/store/server.js";
 import {cvtR2Url} from "@/utils/convert.js";
+import {OAUTH_PROVIDERS} from '@/config/oauth-providers.js';
 
 const routes = [
+    { path: '/share', name: 'mail-share', component: () => import('@/views/mail-share/index.vue') },
     {
         path: '/',
         name: 'layout',
@@ -53,16 +56,6 @@ const routes = [
                 }
             },
             {
-                path: '/transfer',
-                name: 'transfer',
-                component: () => import('@/views/transfer/index.vue'),
-                meta: {
-                    title: 'transferPending',
-                    name: 'transfer',
-                    menu: true
-                }
-            },
-            {
                 path: '/sessions',
                 name: 'session',
                 component: () => import('@/views/session/index.vue'),
@@ -79,6 +72,11 @@ const routes = [
         path: '/login',
         name: 'login',
         component: () => import('@/views/login/index.vue')
+    },
+    {
+        path: `/oauth/:provider(${OAUTH_PROVIDERS.map(provider => provider.id).join('|')})`,
+        name: 'oauth-provider-callback',
+        component: () => import('@/views/oauth-callback/index.vue')
     },
     {
         path: '/setup',
@@ -114,6 +112,11 @@ let first = true
 
 router.beforeEach((to, from, next) => {
 
+    if (to.name === 'sys-setting-security' && ['attachmentPolicy','attachmentPolicyTitle',...ATTACHMENT_LIMIT_KEYS].includes(to.query.find)) {
+        const find = ATTACHMENT_LIMIT_KEYS.includes(to.query.find) ? to.query.find : 's3Configuration'
+        return next({name:'sys-setting-integration', query:{...to.query, find}, replace:true})
+    }
+
     if (timer) {
         clearTimeout(timer)
     }
@@ -133,7 +136,7 @@ router.beforeEach((to, from, next) => {
 
     const token = serverStore.getToken()
 
-    if (!token && to.name !== 'login' && to.name !== 'setup') {
+    if (!token && !['login', 'setup', 'oauth-provider-callback', 'mail-share'].includes(to.name)) {
         return next({name: 'login'})
     }
 

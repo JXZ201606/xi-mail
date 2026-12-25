@@ -1,3 +1,5 @@
+# 命令行部署使用本文件：cd mail-worker && npx wrangler deploy
+# Git 界面部署使用仓库根目录 wrangler.toml，控制台不要填 Path / Build command。
 name = "xi-mail"
 main = "src/index.js"
 compatibility_date = "2025-06-04"
@@ -8,20 +10,12 @@ enabled = true
 
 [[d1_databases]]
 binding = "db"
-database_name = "xi-mail"
-database_id = "<YOUR_D1_DATABASE_ID>"
 
 [[kv_namespaces]]
 binding = "kv"
-id = "<YOUR_KV_NAMESPACE_ID>"
 
-[[r2_buckets]]
-binding = "r2"
-bucket_name = "xi-mail"
-
-# ── Static assets (一体化部署模式) ──
-# 如果前后端分离部署（mail-view 单独部署到 Pages / Vercel 等），
-# 注释掉下方整个 [assets] 块即可，Worker 将作为纯 API 运行。
+# 静态资源（一体化部署模式）
+# 若前后端分离部署，可注释整个 [assets] 区块，让 Worker 仅运行接口。
 [assets]
 binding = "assets"
 directory = "./dist"
@@ -29,18 +23,28 @@ not_found_handling = "single-page-application"
 run_worker_first = true
 
 [triggers]
+# 每天 0 点（UTC+8）执行清理任务
 crons = ["0 16 * * *"]
 
 [vars]
+# 前后端分开部署时填写前端 Origin，多个用逗号隔开。同站部署无需填写。
+# CORS_ALLOWED_ORIGINS = "https://frontend.example.com"
 orm_log = false
-domain = ["example.com", "mail.example.com"]
-admin = "admin@example.com"
-jwt_secret = "<YOUR_JWT_SECRET_MIN_32_CHARS>"
+# admin 在 Cloudflare → Worker → Settings → Variables and Secrets 设置。
+# 命令行部署也可在这里填写 admin = "你的完整管理员邮箱"。
 
-# Uncomment to enable OAuth (LinuxDo)
-# linuxdo_switch = "false"
-# linuxdo_client_id = "<YOUR_LINUXDO_CLIENT_ID>"
-# linuxdo_callback_url = "https://your-worker.workers.dev/oauth/linuxdo/callback"
+# 首次部署时，将 jwt_secret 和 init_secret 设置为彼此不同且至少 32 字符的随机密钥。
+# 邮箱域名、OAuth、存储方式和可选发件绑定均可部署后再配置。
+# 启用认证器两步验证前设置 two_factor_key 并妥善备份；用户绑定后请勿更换。
+# 使用 Resend 收信时，在系统设置中填写 Webhook 签名密钥。
 
-# [build]
-# command = "pnpm --prefix ../mail-view install && pnpm --prefix ../mail-view run build"
+# 仅在后台启用 Cloudflare Email 发件服务时才需要此绑定。
+# [[send_email]]
+# name = "EMAIL"
+
+# 如需将附件存入 R2 而非 KV，再添加此绑定。
+# [[r2_buckets]]
+# binding = "r2"
+# bucket_name = "xi-mail"
+
+# Git 构建命令写在仓库根目录 wrangler.toml 的 [build]，此处不写，避免 wrangler dev 每次都打包前端。

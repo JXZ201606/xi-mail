@@ -3,74 +3,74 @@
     <div class="write-box">
       <div class="title">
         <div class="title-left">
-          <span class="title-text">
-            <Icon icon="mingcute:quill-pen-line" width="26" height="26"/>
-          </span>
-          <span class="sender-label">{{ $t('sender') }}:</span>
-          <el-select
-            v-model="form.accountId"
-            class="sender-select"
-            popper-class="sender-select-popper"
-            @change="changeSender"
-          >
-            <template #label="{ label }">
-              <span class="sender-selected-label">{{ label }}</span>
-            </template>
-            <el-option
-              v-for="item in accountOptions"
-              :key="item.accountId"
-              :value="item.accountId"
-              :label="item.email"
-            >
-              <div class="sender-option">
-                <span class="sender-option-name">{{ item.name || item.email }}</span>
-                <span v-if="item.name && item.name !== item.email" class="sender-option-email">{{ item.email }}</span>
-              </div>
-            </el-option>
-          </el-select>
+          <span class="title-text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15.8 3.2 1-1a2.2 2.2 0 0 1 3.1 0l1.9 1.9a2.2 2.2 0 0 1 0 3.1l-1 1-5-5Zm-1.4 1.4 5 5L8.6 20.4l-5.7 1.3 1.3-5.7L14.4 4.6Z" /></svg></span>
+          <span>{{ form.sendType === 'reply' ? $t('reply') : form.sendType === 'forward' ? $t('forward') : $t('composeMail') }}</span>
         </div>
-        <div @click="close" style="cursor: pointer;">
+        <button type="button" class="xi-icon-button" :aria-label="$t('close')" :title="$t('close')" @click="close">
           <Icon icon="mingcute:close-line" width="20" height="20"/>
-        </div>
+        </button>
       </div>
       <div class="container">
-        <el-input-tag  @add-tag="addTagChange" tag-type="primary" @input="inputChange" size="default" v-model="form.receiveEmail" >
-          <template #prefix>
-            <div class="item-title" >{{ $t('recipient') }}</div>
-            <el-select
-                ref="mySelect"
-                class="write-select"
-                popper-class="write-select"
-                :show-arrow="false"
-                :no-match-text="' '"
-                :no-data-text="' '"
-                @visible-change="selectStatusChange"
-                @change="selectChange"
-            >
-              <el-option
-                  v-for="item in selectRecipientList"
-                  :key="item"
-                  :label="item"
-                  :value="item"
-                  style="color: #999896;"
-              />
-            </el-select>
-          </template>
-          <template #suffix>
-            <div style="display: flex;margin-right: 3px;">
-              <Icon icon="mingcute:user-add-2-line" width="20" height="20" class="add-contact" @click.stop="openContacts" />
-            </div>
-          </template>
-        </el-input-tag>
-        <el-input v-model="form.subject" :placeholder="t('subject')" />
+        <div class="sender-row">
+          <span class="sender-label">{{ $t('sender') }}</span>
+          <el-select v-model="form.accountId" class="sender-select" popper-class="sender-select-popper" filterable :filter-method="filterSenders" :aria-label="$t('sender')" :placeholder="$t('senderSearchPlaceholder')" :loading="accountsLoading" :no-match-text="$t('senderNoMatches')" @visible-change="senderVisibleChange" @change="changeSender">
+            <template #label="{label}"><span class="sender-selected"><span class="sender-selected-label" :title="form.sendEmail">{{ form.sendEmail || label }}</span><span v-if="form.name && form.name !== form.sendEmail" class="sender-selected-name">{{ form.name }}</span></span></template>
+            <el-option v-for="item in filteredSenderOptions" :key="item.accountId" :value="item.accountId" :label="item.email">
+              <div class="sender-option"><Icon icon="mingcute:mail-line" width="18" height="18" /><div class="sender-option-text"><span class="sender-option-email">{{ item.email }}</span><span v-if="item.name && item.name !== item.email" class="sender-option-name">{{ item.name }}</span></div><Icon v-if="form.accountId === item.accountId" class="sender-option-check" icon="mingcute:check-line" width="18" height="18" /></div>
+            </el-option>
+          </el-select>
+          <el-tooltip v-if="internalOnly" :content="$t('senderInternalOnlyDesc')"><span class="sender-internal-tag">{{ $t('senderInternalOnly') }}</span></el-tooltip>
+          <div class="recipient-extra-actions" :aria-label="$t('recipientOptions')">
+            <button type="button" :class="{ active: showCcField }" :title="showCcField ? $t('collapseCc') : $t('addCc')" :aria-expanded="showCcField" @click="showCc = !showCc">
+              {{ $t('cc') }}<span v-if="!showCcField && form.cc.length"> · {{ form.cc.length }}</span>
+            </button>
+            <button type="button" :class="{ active: showBccField }" :title="showBccField ? $t('collapseBcc') : $t('addBcc')" :aria-expanded="showBccField" @click="showBcc = !showBcc">
+              {{ $t('bcc') }}<span v-if="!showBccField && form.bcc.length"> · {{ form.bcc.length }}</span>
+            </button>
+          </div>
+        </div>
+        <div class="recipient-stack">
+          <el-input-tag class="recipient-field" @add-tag="addTagChange" tag-type="primary" @input="inputChange" size="default" v-model="form.receiveEmail" >
+            <template #prefix>
+              <div class="item-title" >{{ $t('recipient') }}</div>
+              <el-select
+                  ref="mySelect"
+                  class="write-select"
+                  popper-class="write-select"
+                  :show-arrow="false"
+                  :no-match-text="' '"
+                  :no-data-text="' '"
+                  @visible-change="selectStatusChange"
+                  @change="selectChange"
+              >
+                <el-option
+                    v-for="item in selectRecipientList"
+                    :key="item"
+                    :label="item"
+                    :value="item"
+                    style="color: #999896;"
+                />
+              </el-select>
+            </template>
+            <template #suffix>
+              <div style="display: flex;margin-right: 3px;">
+                <Icon icon="mingcute:user-add-2-line" width="20" height="20" class="add-contact" @click.stop="openContacts" />
+              </div>
+            </template>
+          </el-input-tag>
+
+          <el-input-tag v-if="showCcField" class="recipient-field" :model-value="form.cc" @update:model-value="form.cc = $event" @add-tag="value => addRecipientTags(value, 'cc')" tag-type="primary" size="default">
+            <template #prefix><div class="item-title">{{ $t('cc') }}</div></template>
+          </el-input-tag>
+          <el-input-tag v-if="showBccField" class="recipient-field" :model-value="form.bcc" @update:model-value="form.bcc = $event" @add-tag="value => addRecipientTags(value, 'bcc')" tag-type="primary" size="default">
+            <template #prefix><div class="item-title">{{ $t('bcc') }}</div></template>
+          </el-input-tag>
+        </div>
+        <el-input class="subject-field" v-model="form.subject" :aria-label="t('subject')" :placeholder="t('subject')" />
         <tinyEditor :def-value="defValue" ref="editor" @change="change" @focus="focusChange" />
         <div class="button-item">
-          <div class="att-add" @click="chooseFile">
-            <Icon icon="mingcute:attachment-2-line" width="22" height="22"/>
-          </div>
-          <div class="att-clear" @click="clearContent">
-            <Icon icon="mingcute:eraser-line" width="22" height="22"/>
-          </div>
+          <button type="button" class="xi-icon-button att-add" :aria-label="$t('addAttachment')" :title="$t('addAttachment')" @click="chooseFile"><Icon icon="mingcute:attachment-2-line" width="18" height="18" /></button>
+          <button type="button" class="xi-icon-button att-clear" :aria-label="$t('clear')" :title="$t('clear')" @click="clearContent"><Icon icon="mingcute:eraser-line" width="18" height="18" /></button>
           <div class="att-list">
             <div class="att-item" v-for="(item,index) in form.attachments" :key="index">
               <Icon v-bind="getIconByName(item.filename)"/>
@@ -123,7 +123,7 @@ import {useEmailStore} from "@/store/email.js";
 import {fileToBase64, formatBytes} from "@/utils/file-utils.js";
 import {getIconByName} from "@/utils/icon-utils.js";
 import sendPercent from "@/components/send-percent/index.vue"
-import {toOssDomain} from "@/utils/convert.js";
+import {toOssDomain,formatPrivateImages} from "@/utils/convert.js";
 import {formatDetailDate} from "@/utils/day.js";
 import {useSettingStore} from "@/store/setting.js";
 import {userDraftStore} from "@/store/draft.js";
@@ -162,6 +162,8 @@ const mySelect = ref()
 let selectStatus = false
 const backReply = reactive({
   receiveEmail: [],
+  cc: [],
+  bcc: [],
   subject: '',
   content: '',
   sendType: ''
@@ -169,6 +171,8 @@ const backReply = reactive({
 const form = reactive({
   sendEmail: '',
   receiveEmail: [],
+  cc: [],
+  bcc: [],
   accountId: -1,
   name: '',
   subject: '',
@@ -182,6 +186,27 @@ const form = reactive({
 
 const selectRecipientList = ref([])
 const accountOptions = ref([])
+const accountsLoaded = ref(false)
+const accountsLoading = ref(false)
+const senderQuery = ref('')
+const showCc = ref(false)
+const showBcc = ref(false)
+const showCcField = computed(() => showCc.value)
+const showBccField = computed(() => showBcc.value)
+
+// 只列出能对外发件的邮箱；一个都没有时保留全部邮箱，此时只能发给站内邮箱
+const sendableAccounts = computed(() => accountOptions.value.filter(item => item.canSend))
+const internalOnly = computed(() => accountsLoaded.value && sendableAccounts.value.length === 0)
+const senderOptions = computed(() => sendableAccounts.value.length > 0 ? sendableAccounts.value : accountOptions.value)
+const filteredSenderOptions = computed(() => {
+  const query = senderQuery.value.trim().toLowerCase()
+  return senderOptions.value.filter(item => `${item.email || ''} ${item.name || ''}`.toLowerCase().includes(query))
+})
+function filterSenders(query) { senderQuery.value = query }
+function senderVisibleChange(visible) {
+  if (!visible) senderQuery.value = ''
+  else if (!accountsLoaded.value) loadAccounts()
+}
 
 const contacts = computed(() => writerStore.sendRecipientRecord.map(item => ({email: item})))
 
@@ -212,7 +237,8 @@ function chooseContact() {
 
   const contactList = contactsTabRef.value.getSelectionRows().map(item => item.email);
   contactList.forEach(item => {
-    if (!form.receiveEmail.includes(item)) {
+    const selected = [form.receiveEmail, form.cc, form.bcc].flat().some(email => email.toLowerCase() === item.toLowerCase())
+    if (!selected) {
       form.receiveEmail.push(item);
     }
   })
@@ -229,7 +255,7 @@ function clearSelectContact() {
 }
 
 function selectChange(value) {
-  form.receiveEmail.push(value)
+  addRecipientTags(value, 'receiveEmail')
 }
 
 function selectStatusChange(status) {
@@ -237,6 +263,9 @@ function selectStatusChange(status) {
 }
 
 async function loadAccounts() {
+  if (accountsLoading.value) return
+  accountsLoading.value = true
+  accountsLoaded.value = false
   try {
     // 先用当前账户填充，保证选择框立即有值显示
     if (form.sendEmail) {
@@ -256,6 +285,14 @@ async function loadAccounts() {
     if (form.sendEmail) {
       accountOptions.value = [{ accountId: form.accountId, email: form.sendEmail, name: form.name }]
     }
+  }
+  accountsLoaded.value = true
+  accountsLoading.value = false
+
+  // 当前邮箱不能对外发件时，默认换成第一个能发的邮箱
+  const sendable = sendableAccounts.value
+  if (sendable.length > 0 && !sendable.some(item => item.accountId === form.accountId)) {
+    changeSender(sendable[0].accountId)
   }
 }
 
@@ -287,21 +324,25 @@ function inputChange(value) {
 }
 
 function addTagChange(val) {
-
-  const emails = Array.from(new Set(
-      val.split(/[,，]/).map(item => item.trim()).filter(item => item)
-  ));
-
-  form.receiveEmail.splice(form.receiveEmail.length - 1, 1)
-
-  let has = false
-  emails.forEach(email => {
-    if (isEmail(email) && !form.receiveEmail.includes(email)) {
-      form.receiveEmail.push(email)
-      has = true
-    }
-  })
+  const has = addRecipientTags(val, 'receiveEmail')
   if (selectStatus && has) openSelect()
+}
+
+function addRecipientTags(val, field) {
+  if (typeof val !== 'string') return false
+  const list = form[field]
+  if (list.length && list[list.length - 1] === val) list.pop()
+  const other = ['receiveEmail', 'cc', 'bcc'].filter(key => key !== field)
+    .flatMap(key => form[key]).map(email => email.toLowerCase())
+  let added = false
+  for (const email of val.split(/[,，;；\s]+/).map(item => item.trim()).filter(Boolean)) {
+    const lower = email.toLowerCase()
+    if (isEmail(email) && !list.some(item => item.toLowerCase() === lower) && !other.includes(lower)) {
+      list.push(email)
+      added = true
+    }
+  }
+  return added
 }
 
 function clearContent() {
@@ -350,6 +391,12 @@ async function sendEmail() {
       type: 'error',
       plain: true,
     })
+    return
+  }
+
+  const allRecipients = [...form.receiveEmail, ...form.cc, ...form.bcc]
+  if (allRecipients.length > 100 || allRecipients.some(email => !isEmail(email))) {
+    ElMessage({ message: t('invalidRecipientMsg'), type: 'error', plain: true })
     return
   }
 
@@ -405,7 +452,7 @@ async function sendEmail() {
 
   emailSend(form, (e) => {
     percent.value = Math.round((e.loaded * 98) / e.total)
-  }).then(emailList => {
+  }).then(async emailList => {
     const email = emailList[0]
     emailList.forEach(item => {
       emailStore.sendScroll?.addItem(item)
@@ -426,7 +473,9 @@ async function sendEmail() {
       form.subject = ''
       form.content = ''
       form.receiveEmail = []
-      draftStore.setDraft = {...toRaw(form)}
+      form.cc = []
+      form.bcc = []
+      await persistExistingDraft({...toRaw(form)}).catch(() => ElMessage.warning(t('draftCleanupFailed')))
     }
 
     show.value = false
@@ -453,16 +502,21 @@ async function sendEmail() {
 }
 
 function addRecipientRecord() {
+  const recipients = [...form.receiveEmail, ...form.cc, ...form.bcc]
   writerStore.sendRecipientRecord = writerStore.sendRecipientRecord.filter(
-      email => !form.receiveEmail.includes(email)
+      email => !recipients.includes(email)
   );
 
-  writerStore.sendRecipientRecord.unshift(...form.receiveEmail);
+  writerStore.sendRecipientRecord.unshift(...recipients);
   writerStore.sendRecipientRecord = writerStore.sendRecipientRecord.slice(0, 500);
 }
 
 function resetForm() {
   form.receiveEmail = []
+  form.cc = []
+  form.bcc = []
+  showCc.value = false
+  showBcc.value = false
   form.subject = ''
   form.content = ''
   form.manyType = null
@@ -473,6 +527,8 @@ function resetForm() {
   backReply.content = ''
   backReply.subject = ''
   backReply.receiveEmail = []
+  backReply.cc = []
+  backReply.bcc = []
   backReply.sendType = ''
   editor.value.clearEditor()
 }
@@ -501,7 +557,7 @@ async function openForward(email) {
 
   setTimeout(() => {
     defValue.value = `
-      ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
+      ${formatImage(email.content,email.attachmentUrls) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
     `
     open()
 
@@ -509,6 +565,8 @@ async function openForward(email) {
       backReply.content = editor.value.getContent()
       backReply.subject = form.subject
       backReply.receiveEmail = form.receiveEmail
+      backReply.cc = form.cc
+      backReply.bcc = form.bcc
       backReply.sendType = form.sendType
     })
 
@@ -544,7 +602,7 @@ async function openReply(email) {
     </div>
     <blockquote class="mceNonEditable" style="margin: 0 0 0 0.8ex;border-left: 1px solid rgb(204,204,204);padding-left: 1ex;">
       <articl>
-          ${formatImage(email.content) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
+          ${formatImage(email.content,email.attachmentUrls) || `<pre style="font-family: inherit;word-break: break-word;white-space: pre-wrap;margin: 0">${email.text}</pre>`}
       </article>
     </blockquote>`
     open()
@@ -553,15 +611,17 @@ async function openReply(email) {
       backReply.content = editor.value.getContent()
       backReply.subject = form.subject
       backReply.receiveEmail = form.receiveEmail
+      backReply.cc = form.cc
+      backReply.bcc = form.bcc
       backReply.sendType = form.sendType
     })
   })
 
 }
 
-function formatImage(content) {
-  content = content || '';
-  const domain = settingStore.settings.r2Domain;
+function formatImage(content,urls) {
+  content = formatPrivateImages(content,urls);
+  const domain = settingStore.settings.objectProxyBase || settingStore.settings.r2Domain;
   return content.replace(/{{domain}}/g, toOssDomain(domain) + '/');
 }
 
@@ -582,6 +642,10 @@ function open() {
 
 function openDraft(draft) {
   Object.assign(form, {...draft})
+  form.cc = Array.isArray(form.cc) ? form.cc : []
+  form.bcc = Array.isArray(form.bcc) ? form.bcc : []
+  showCc.value = form.cc.length > 0
+  showBcc.value = form.bcc.length > 0
   defValue.value = ''
   setTimeout(() => defValue.value = form.content)
   show.value = true;
@@ -602,20 +666,35 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleKeyDown);
 });
 
-function close() {
+async function persistExistingDraft(snapshot) {
+  const {draftId, attachments, ...draft} = snapshot;
+  await db.value.transaction('rw', db.value.draft, db.value.att, async () => {
+    if (!draft.content && !draft.subject && !draft.receiveEmail?.length && !draft.cc?.length && !draft.bcc?.length) {
+      await db.value.draft.delete(draftId);
+      await db.value.att.delete(draftId);
+    } else {
+      await db.value.draft.update(draftId, {...draft,createTime:dayjs().utc().format('YYYY-MM-DD HH:mm:ss')});
+      await db.value.att.put({draftId,attachments:toRaw(attachments || [])});
+    }
+  });
+  draftStore.refreshList++;
+}
+
+async function close() {
 
   if (selectStatus) openSelect();
 
   form.content = editor.value.getContent();
 
   if (form.draftId) {
-    draftStore.setDraft = {...toRaw(form)}
+    try { await persistExistingDraft({...toRaw(form)}) }
+    catch { ElMessage.error(t('draftSaveFailed')); return; }
     show.value = false
     resetForm()
     return;
   }
 
-  if (!(form.content || form.subject || form.receiveEmail.length > 0)) {
+  if (!(form.content || form.subject || form.receiveEmail.length > 0 || form.cc.length > 0 || form.bcc.length > 0)) {
     show.value = false
     resetForm()
     return;
@@ -625,7 +704,9 @@ function close() {
     let subjectFlag = form.subject === backReply.subject
     let contentFlag = editor.value.getContent() === backReply.content
     let receiveFlag = form.receiveEmail.length === 1 && form.receiveEmail[0] === backReply.receiveEmail[0]
-    if (backReply.sendType === 'forward' && form.receiveEmail.length === 0) {
+      && JSON.stringify(form.cc) === JSON.stringify(backReply.cc)
+      && JSON.stringify(form.bcc) === JSON.stringify(backReply.bcc)
+    if (backReply.sendType === 'forward' && form.receiveEmail.length === 0 && form.cc.length === 0 && form.bcc.length === 0) {
       receiveFlag = true;
     }
     if (subjectFlag && contentFlag && receiveFlag) {
@@ -674,37 +755,47 @@ function close() {
   min-width: 0 !important;
 }
 
-.sender-select-popper {
-  min-width: 260px !important;
-  max-width: min(420px, 90vw) !important;
+.el-popper.sender-select-popper {
+  width: min(420px, calc(100vw - 32px)) !important;
+  min-width: 0 !important;
+  max-width: calc(100vw - 32px) !important;
+  box-sizing: border-box;
+}
+.el-select-dropdown.sender-select-popper {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
 }
 
 .sender-select-popper .el-select-dropdown__item {
   height: auto;
-  padding: 8px 12px;
+  min-height: 46px;
+  padding: 9px 12px;
 }
 
 .sender-option {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 10px;
   line-height: 1.4;
 }
+.sender-option > svg { flex-shrink: 0; color: var(--el-text-color-secondary); }
+.sender-option-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
+.sender-option .sender-option-check { color: var(--el-color-primary); }
 
 .sender-option-name {
-  font-size: 13px;
-  color: var(--el-text-color-primary);
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .sender-option-email {
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 </style>
 <style scoped lang="scss">
@@ -717,17 +808,18 @@ function close() {
   display: flex;
   align-items: center;
   justify-content: center;
+  z-index: 1000;
+  background: rgb(15 23 42 / 18%);
 
   .write-box {
     background: var(--el-bg-color);
-    width: min(1367px, calc(100% - 80px));
-    box-shadow: var(--el-box-shadow-light);
+    width: min(960px, calc(100% - 48px));
+    box-shadow: 0 16px 48px rgb(15 23 42 / 16%);
     border: 1px solid var(--el-border-color-light);
-    transition: var(--el-transition-duration);
-    padding: 15px;
-    border-radius: 8px;
+    padding: 18px 20px 16px;
+    border-radius: 14px;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
     overflow: hidden;
     @media (max-width: 1024px) {
       width: 100%;
@@ -738,18 +830,24 @@ function close() {
     }
 
     @media (min-width: 1025px) {
-      height: min(800px, calc(100vh - 60px));
+      height: min(760px, calc(100vh - 48px));
     }
 
     .title {
       display: flex;
+      align-items: center;
       justify-content: space-between;
+      min-height: 34px;
       margin-bottom: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--el-border-color-lighter);
+      font-size: 15px;
+      font-weight: 600;
 
       .title-left {
         align-items: center;
         display: flex;
-        gap: 6px;
+        gap: 9px;
         min-width: 0;
         flex: 1;
       }
@@ -758,76 +856,44 @@ function close() {
         flex-shrink: 0;
         display: flex;
         align-items: center;
-      }
-
-      .sender-label {
-        flex-shrink: 0;
-        color: var(--el-text-color-regular);
-        font-size: 13px;
-        @media (max-width: 500px) {
-          display: none;
-        }
-      }
-
-      .sender-select {
-        flex: 1;
-        min-width: 100px;
-        max-width: 380px;
-
-        :deep(.el-select__wrapper) {
-          min-height: 28px;
-          padding: 2px 8px;
-          box-shadow: none;
-          background: var(--el-fill-color-light);
-          border-radius: 6px;
-
-          &:hover, &.is-focused {
-            box-shadow: 0 0 0 1px var(--el-color-primary);
-          }
-        }
-
-        :deep(.el-select__selected-item) {
-          font-size: 13px;
-          color: var(--el-text-color-primary);
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-
-        :deep(.el-select__placeholder) {
-          font-size: 13px;
-          color: var(--el-text-color-regular);
-        }
-
-        @media (max-width: 500px) {
-          max-width: none;
-        }
-      }
-
-      .sender-selected-label {
-        font-size: 13px;
-        color: var(--el-text-color-primary);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      & > div:last-child {
-        display: flex;
-        align-items: center;
+        color: var(--el-color-primary);
+        svg { width: 18px; height: 18px; fill: currentColor; }
       }
     }
 
+    .sender-row { display:flex; align-items:center; gap:8px; min-width:0; min-height:40px; padding:0 10px; border:1px solid var(--el-border-color); border-radius:var(--el-border-radius-base); }
+    .sender-label { width:52px; flex-shrink:0; color:var(--el-text-color-secondary); font-size:13px; }
+    .sender-select { flex:1; min-width:0; width:0; }
+    .sender-select :deep(.el-select__wrapper) { min-height:38px; padding:0; box-shadow:none; background:transparent; }
+    .sender-select :deep(.el-select__selected-item) { min-width:0; font-size:13px; }
+    .sender-row:focus-within { border-color:var(--el-color-primary); }
+    .sender-selected { display:flex; align-items:center; min-width:0; gap:10px; }
+    .sender-selected-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--el-text-color-primary); }
+    .sender-selected-name { max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--el-text-color-secondary); font-size:12px; }
+    .sender-internal-tag { flex-shrink:0; font-size:11px; line-height:22px; padding:0 6px; border-radius:4px; color:var(--el-color-warning); background:var(--el-color-warning-light-9); }
+    .item-title { min-width:52px; color:var(--el-text-color-secondary); font-size:13px; }
+    .recipient-field :deep(.el-input-tag__wrapper), .subject-field :deep(.el-input__wrapper) { min-height:40px; }
+    .recipient-stack { display:grid; gap:7px; min-width:0; }
+    .recipient-extra-actions { display:flex; gap:2px; flex-shrink:0; min-height:24px; align-items:center; }
+    .recipient-extra-actions button { min-height:24px; border:1px solid transparent; border-radius:5px; padding:0 7px; background:transparent; color:var(--el-text-color-secondary); font:inherit; font-size:12px; cursor:pointer; }
+    .recipient-extra-actions button:hover, .recipient-extra-actions button.active { color:var(--el-color-primary); background:var(--el-color-primary-light-9); }
+    @media(max-width:500px) { .sender-selected-name { display:none; } .sender-label { width:40px; } .sender-internal-tag { max-width:36px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .recipient-extra-actions button { padding:0 4px; } .item-title { min-width:44px; } }
+
     .container {
       height: 100%;
+      min-height: 0;
       display: grid;
-      grid-template-rows: auto auto 1fr auto;
-      gap: 15px;
+      grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+      gap: 9px;
 
 
       .button-item {
         display: grid;
-        grid-template-columns: auto auto 1fr auto;
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--el-border-color-lighter);
 
         .att-add {
           cursor: pointer;
@@ -835,15 +901,13 @@ function close() {
 
         .att-clear {
           cursor: pointer;
-          margin-left: 10px;
         }
 
         .att-list {
           display: grid;
           gap: 5px;
           grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-          padding-left: 10px;
-          padding-right: 10px;
+          min-width: 0;
           max-height: 110px;
           overflow-y: auto;
           @media (max-width: 450px) {

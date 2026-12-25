@@ -1,18 +1,10 @@
-import orm from '../entity/orm';
-import email from '../entity/email';
 import settingService from './setting-service';
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
-import timezone from 'dayjs/plugin/timezone';
-dayjs.extend(utc);
-dayjs.extend(timezone);
-import { eq } from 'drizzle-orm';
-import jwtUtils from '../utils/jwt-utils';
+import mailLinkService from './mail-link-service';
 import emailMsgTemplate from '../template/email-msg';
 import emailTextTemplate from '../template/email-text';
 import emailHtmlTemplate from '../template/email-html';
-import verifyUtils from '../utils/verify-utils';
 import domainUtils from "../utils/domain-uitls";
+import {objectProxyBase} from './storage-config-service';
 
 const telegramService = {
 
@@ -20,40 +12,64 @@ const telegramService = {
 
 		const { token } = params
 
-		const result = await jwtUtils.verifyToken(c, token);
-
-		if (!result) {
-			return emailTextTemplate('Access denied')
-		}
-
-		const emailRow = await orm(c).select().from(email).where(eq(email.emailId, result.emailId)).get();
+		const emailRow = await mailLinkService.read(c, token, true);
 
 		if (emailRow) {
 
 			if (emailRow.content) {
-				const { r2Domain } = await settingService.query(c);
-				return emailHtmlTemplate(emailRow.content || '', r2Domain)
+				const setting = await settingService.query(c);
+				const rows=(await c.env.db.prepare("SELECT key FROM attachments WHERE email_id=? AND user_id=? AND account_id=? AND COALESCE(CAST(status AS TEXT),'0')='0'").bind(emailRow.emailId,emailRow.userId,emailRow.accountId).all()).results;
+				const urls=Object.fromEntries(rows.map(({key})=>[key,new URL(c.req.url).origin+'/api/telegram/attachment/'+token+'?key='+encodeURIComponent(key)]));
+				return emailHtmlTemplate(emailRow.content, objectProxyBase(c,setting) || setting.r2Domain, urls)
 			} else {
 				return emailTextTemplate(emailRow.text || '')
 			}
 
 		} else {
-			return emailTextTemplate('The email does not exist')
+			return emailTextTemplate('Access denied')
 		}
 
 	},
 
-	async sendEmailToBot(c, email) {
+	async sendEmailToBot(c, email, deliveryAccount) {
 
 		const { tgBotToken, tgChatId, customDomain, tgMsgTo, tgMsgFrom, tgMsgText } = await settingService.query(c);
 
-		const tgChatIds = tgChatId.split(',');
+		const tgChatIds = (tgChatId || '').split(',').map(id => id.trim()).filter(Boolean);
+		if (!tgBotToken || !tgChatIds.length) return;
 
-		const jwtToken = await jwtUtils.generateToken(c, { emailId: email.emailId })
+		let viewOrigin = null;
+		try {
+			const url = new URL(domainUtils.toOssDomain(customDomain?.trim()));
+			if (url.protocol === 'https:' && !url.username && !url.password) viewOrigin = url.origin;
+		} catch { /* Missing/invalid viewer configuration must not create a broken button. */ }
+		let viewToken;
+		if (viewOrigin) {
+			try {
+				viewToken = await mailLinkService.issue(c, email, deliveryAccount);
+			} catch {
+				console.error('生成 Telegram 邮件查看链接失败');
+			}
+		}
 
-		const webAppUrl = customDomain ? `${domainUtils.toOssDomain(customDomain)}/api/telegram/getEmail/${jwtToken}` : 'https://www.cloudflare.com/404'
+		let code = '';
+		if (typeof email.code === 'string' && /^[A-Za-z0-9]{4,12}$/.test(email.code)) {
+			try {
+				if (await settingService.telegramCodeEnabled(c)) code = email.code;
+			} catch {
+				console.error('读取 Telegram 验证码推送设置失败');
+			}
+		}
+		const viewUrl = viewToken ? `${viewOrigin}/api/telegram/getEmail/${viewToken}` : null;
+		const text = emailMsgTemplate(email, tgMsgTo, tgMsgFrom, tgMsgText);
 
 		await Promise.all(tgChatIds.map(async chatId => {
+			const buttons = [];
+			if (code) buttons.push({text: '复制验证码', copy_text: {text: code}});
+			if (viewUrl) {
+				const action = /^[1-9]\d*$/.test(chatId) ? { web_app: {url: viewUrl} } : { url: viewUrl };
+				buttons.push({text: '查看原邮件', ...action});
+			}
 			try {
 				const res = await fetch(`https://api.telegram.org/bot${tgBotToken}/sendMessage`, {
 					method: 'POST',
@@ -63,24 +79,16 @@ const telegramService = {
 					body: JSON.stringify({
 						chat_id: chatId,
 						parse_mode: 'HTML',
-						text: emailMsgTemplate(email, tgMsgTo, tgMsgFrom, tgMsgText),
-						reply_markup: {
-							inline_keyboard: [
-								[
-									{
-										text: '查看',
-										web_app: { url: webAppUrl }
-									}
-								]
-							]
-						}
+						text,
+						link_preview_options: {is_disabled: true},
+						...(buttons.length ? {reply_markup: {inline_keyboard: [buttons]}} : {}),
 					})
 				});
 				if (!res.ok) {
-					console.error(`转发 Telegram 失败 status: ${res.status} response: ${await res.text()}`);
+					console.error(`转发 Telegram 失败 status: ${res.status}`);
 				}
-			} catch (e) {
-				console.error(`转发 Telegram 失败:`, e.message);
+			} catch {
+				console.error('转发 Telegram 失败');
 			}
 		}));
 
