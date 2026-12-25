@@ -1,5 +1,53 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import aiService from '../../src/service/ai-service';
+import { settingConst } from '../../src/const/entity-const';
+import { AI_CODE_MODELS, DEFAULT_AI_MODEL, resolveAiModel } from '../../src/const/ai-models';
+
+describe('Workers AI 验证码模型', () => {
+	it('兼容已下线的旧配置', () => {
+		const old = '@cf/meta/llama-3.1-8b-instruct-fast';
+		expect(new Set(AI_CODE_MODELS.map(m => m.id)).size).toBe(AI_CODE_MODELS.length);
+		expect(resolveAiModel(old)).toBe(DEFAULT_AI_MODEL);
+		expect(resolveAiModel('@cf/qwen/qwen3-30b-a3b-fp8')).toBe(DEFAULT_AI_MODEL);
+		expect(resolveAiModel('unknown', '@cf/openai/gpt-oss-20b')).toBe('@cf/openai/gpt-oss-20b');
+	});
+
+	it.each(['@cf/zai-org/glm-5.3', '@cf/deepseek-ai/deepseek-v4.1-flash-1214'])('旧配置和环境变量都不能调用付费专属模型 %s', async id => {
+		expect(AI_CODE_MODELS.some(m => m.id === id)).toBe(false);
+		expect(resolveAiModel('', id)).toBe(DEFAULT_AI_MODEL);
+		const run = vi.fn().mockResolvedValue({ response: '{"code":"004321"}' });
+		const code = await aiService.extractCodeByAi({ env: { ai: { run }, ai_model: id } }, 'Code: 004321', id);
+		expect(code).toBe('004321');
+		expect(run).toHaveBeenCalledOnce();
+		expect(run.mock.calls[0][0]).toBe(DEFAULT_AI_MODEL);
+	});
+
+	it.each(AI_CODE_MODELS)('按模型声明限制生成长度并只调用一次 $name', async ({ id, mode }) => {
+		const run = vi.fn().mockResolvedValue({ choices: [{ message: { content: '{"code":"004321"}' } }] });
+		const code = await aiService.extractCode({ env: { ai: { run } } }, { text: '認証番号は 004321 です。' }, { aiModel: id });
+		expect(code).toBe('004321');
+		expect(run).toHaveBeenCalledOnce();
+		const [model, input] = run.mock.calls[0];
+		expect(model).toBe(id);
+		expect(input.messages.map(m => m.role)).toEqual(['system', 'user']);
+		expect(input.max_tokens ?? input.max_completion_tokens).toBe(mode === 'reasoning' ? 512 : 64);
+		if (mode === 'direct') expect(input.chat_template_kwargs.enable_thinking).toBe(false);
+	});
+
+	it('只取最终输出，忽略推理过程和未完成的响应', () => {
+		const text = '{"code":"004321"}';
+		const reasoning = '{"code":"999999"}';
+		const message = { role: 'assistant', type: 'message', content: [{type:'output_text', text}] };
+		expect(aiService.parseAiCode({result:{choices:[{message:{content:text,reasoning_content:reasoning}}]}})).toBe('004321');
+		expect(aiService.parseAiCode({output:[{type:'reasoning',text:reasoning},message]})).toBe('004321');
+		expect(aiService.parseAiCode({result:{code:'004321'}})).toBe('004321');
+		expect(aiService.parseAiCode({response:'<think>'+reasoning+'</think>'+text})).toBe('004321');
+		expect(aiService.parseAiCode({response:'<think>'+reasoning})).toBe('');
+		expect(aiService.parseAiCode({output:[{type:'reasoning',text:reasoning}]})).toBe('');
+		expect(aiService.parseAiCode({status:'incomplete',output:[message]})).toBe('');
+		expect(aiService.parseAiCode({choices:[{finish_reason:'length',message:{content:text}}]})).toBe('');
+	});
+});
 
 const idMeText = `Welcome!
 
@@ -62,6 +110,80 @@ function regexCode(email) {
 }
 
 describe('正则兜底', () => {
+	it('识别 Gravatar 标题中的纯字母验证码', async () => {
+		const email = { subject: 'XLYVNV is your Gravatar code', from: { address: 'donotreply@gravatar.com' } };
+		expect(regexCode(email)).toBe('XLYVNV');
+		expect(await aiService.extractCode({ env: {} }, email)).toBe('XLYVNV');
+		const run = vi.fn().mockResolvedValue({ response: '{"code":"XLYVNV"}' });
+		expect(await aiService.extractCode({ env: { ai: { run } } }, email)).toBe('XLYVNV');
+		expect(run).toHaveBeenCalledOnce();
+	});
+
+	it('明确的验证码标签支持纯字母短码', () => {
+		for (const text of ['Verification code: XLYVNV', '验证码：XLYVNV', 'Your login code:\nXLYVNV']) {
+			expect(regexCode({ text })).toBe('XLYVNV');
+		}
+	});
+
+	it('德语邮件无中英文关键词也交由 AI 识别', async () => {
+		const email = {
+			subject: 'Ihr Verifizierungstoken',
+			text: 'Ihr Verifizierungstoken lautet: 739184',
+			from: { address: 'support@checkdomain.de' }
+		};
+		const run = vi.fn().mockResolvedValue({ response: '{"code":"739184"}' });
+		expect(await aiService.extractCode({ env: { ai: { run } } }, email)).toBe('739184');
+		expect(run).toHaveBeenCalledOnce();
+		expect(regexCode(email)).toBe('');
+		expect(await aiService.extractCode({ env: {} }, email)).toBe('');
+	});
+
+	it('AI 识别其他语言的纯字母验证码，不再用中英文标签否决', async () => {
+		for (const text of ['認証番号は XLYVNV です。', 'Votre identifiant temporaire : XLYVNV', 'رمز التحقق الخاص بك: XLYVNV']) {
+			const run = vi.fn().mockResolvedValue({ response: '{"code":"XLYVNV"}' });
+			expect(await aiService.extractCode({ env: { ai: { run } } }, { text })).toBe('XLYVNV');
+			expect(run).toHaveBeenCalledOnce();
+		}
+	});
+
+	it('无验证码的普通邮件也可由 AI 判定为空', async () => {
+		const run = vi.fn().mockResolvedValue({ response: '{"code":""}' });
+		expect(await aiService.extractCode({ env: { ai: { run } } }, { subject: '每周新闻', text: '本周活动安排' })).toBe('');
+		expect(run).toHaveBeenCalledOnce();
+	});
+
+	it('关闭识别、名单不匹配和空邮件不调用 AI', async () => {
+		const run = vi.fn();
+		const c = { env: { ai: { run } } };
+		const email = { text: '認証番号は 739184 です。', from: { address: 'support@example.com' } };
+		expect(await aiService.extractCode(c, email, { aiCode: settingConst.aiCode.CLOSE })).toBe('');
+		expect(await aiService.extractCode(c, email, { aiCodeFilter: 'other.example' })).toBe('');
+		expect(await aiService.extractCode(c, {})).toBe('');
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it('AI 异常时回退中英文规则', async () => {
+		const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const run = vi.fn().mockRejectedValue(new Error('unavailable'));
+			expect(await aiService.extractCode({ env: { ai: { run } } }, { text: 'Your verification code is: 739184' })).toBe('739184');
+			expect(await aiService.extractCode({ env: { ai: { run } } }, { text: '验证码为：739184' })).toBe('739184');
+		} finally { errorLog.mockRestore(); }
+	});
+
+	it('AI 不得返回原文没有的码、被截断的长码或链接令牌', async () => {
+		for (const text of ['認証番号は ABCDEF です。', '認証番号は XLYVNVABCDEFGHIJKLMNOP です。', 'https://example.com/?token=XLYVNV', '認証番号は XLYVNV-abcd です。']) {
+			const run = vi.fn().mockResolvedValue({ response: '{"code":"XLYVNV"}' });
+			expect(await aiService.extractCode({ env: { ai: { run } } }, { text })).toBe('');
+		}
+	});
+
+	it('不把普通单词、链接令牌或长码的片段识别为字母验证码', () => {
+		for (const text of ['THIS is your verification code', 'Verification code: PLEASE continue', 'Your verification code\nGRAVATAR', 'Your code: https://example.com/?code=XLYVNV', 'XLYVNV-abcdef is your Gravatar code', 'XLYVNVABCDEFGHIJKLMNOP is your Gravatar code']) {
+			expect(regexCode({ text })).toBe('');
+		}
+		expect(aiService.parseAiCode({ response: '{"code":"VERIFIED"}' })).toBe('');
+	});
 
 	it('取出 ID.me 正文里独立成行的验证码', () => {
 		expect(regexCode({ subject: 'Welcome to ID.me', text: idMeText })).toBe('446329');

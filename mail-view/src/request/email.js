@@ -1,15 +1,15 @@
 import http from '@/axios/index.js';
 
-export function emailList(accountId, allReceive, emailId, timeSort, size, type) {
-    return http.get('/email/list', {params: {accountId, allReceive, emailId, timeSort, size, type}})
+export function emailList(accountId, allReceive, emailId, timeSort, size, type, filters = {}) {
+    return http.get('/email/list', {params: {...filters, accountId, allReceive, emailId, timeSort, size, type, skipStats: emailId ? '1' : undefined}})
 }
 
 export function emailDelete(emailIds) {
     return http.delete('/email/delete?emailIds=' + emailIds)
 }
 
-export function emailLatest(emailId, accountId, allReceive) {
-    return http.get('/email/latest', {params: {emailId, accountId, allReceive}, noMsg: true, timeout: 35 * 1000})
+export function emailLatest(emailId, accountId, allReceive, filters = {}) {
+    return http.get('/email/latest', {params: {...filters, emailId, accountId, allReceive}, noMsg: true, timeout: 35 * 1000})
 }
 
 export function emailRead(emailIds) {
@@ -22,12 +22,15 @@ export function emailContent(emailId) {
 
 // 列表接口只返回摘要，正文在打开时懒加载；取回后原地合并并打标记避免重复请求
 export async function ensureEmailContent(email) {
-    if (!email || email.contentFull || !email.emailId) {
+    if (!email || !email.emailId || (email.contentFull && email.attachmentUrlsExpireAt > Date.now()+60000)) {
         return email
     }
     const data = await emailContent(email.emailId)
     email.content = data.content
     email.text = data.text
+    email.attachmentUrls = data.attachmentUrls || {}
+    email.attachmentUrlsExpireAt = data.attachmentUrlsExpireAt || Date.now()+300000
+    email.attachmentsPurged = !!data.attachmentsPurged
     email.contentFull = true
     return email
 }

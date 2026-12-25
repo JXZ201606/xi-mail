@@ -1,20 +1,52 @@
 <template>
   <div class="account-box">
     <div class="head-opt">
-      <Icon v-perm="'account:add'" class="icon add" icon="mingcute:add-line" width="20" height="20" @click="add"/>
+      <el-tooltip v-if="hasPerm('account:add') || hasPerm('account:query')" :content="$t('mailboxCreateMenuHint')" placement="top" :trigger-keys="[]">
+        <el-dropdown trigger="click" placement="bottom-start">
+          <button type="button" class="xi-icon-button" :aria-label="$t('mailboxCreateMenuHint')">
+            <Icon icon="mingcute:add-line" width="18" height="18" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-if="hasPerm('account:add')" @click="add">
+                <div class="row-menu-item">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v5M3 6l8.5 6L20 6M18 14v7m-3.5-3.5h7"/>
+                  </svg>
+                  <span>{{ $t('addAccount') }}</span>
+                </div>
+              </el-dropdown-item>
+              <el-dropdown-item @click="foldersRef?.createFolder()">
+                <div class="row-menu-item">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.5v6m-3-3h6"/>
+                  </svg>
+                  <span>{{ $t('mailboxFolderCreate') }}</span>
+                </div>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </el-tooltip>
       <el-input
         v-model="searchKeyword"
-        :placeholder="$t('searchAccount')"
+        :placeholder="$t('searchAccountPlaceholder')"
+        :aria-label="$t('searchAccountPlaceholder')"
         class="search-input"
-        size="small"
         clearable
       >
         <template #prefix>
-          <Icon icon="mingcute:search-line" width="14" height="14" />
+          <Icon icon="mingcute:search-line" width="16" height="16" />
         </template>
       </el-input>
-      <Icon class="icon refresh" icon="mingcute:refresh-2-line" width="16" height="16" @click="refresh"/>
+      <el-tooltip :content="$t('refresh')" placement="top" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t('refresh')" @click="refresh">
+          <Icon icon="mingcute:refresh-2-line" width="18" height="18" />
+        </button>
+      </el-tooltip>
     </div>
+
+    <MailboxFolders ref="foldersRef" v-model="selectedFolder" :keyword="searchKeyword" @changed="refresh" />
 
     <el-scrollbar class="scrollbar" ref="scrollbarRef">
       <div v-infinite-scroll="getAccountList" :infinite-scroll-distance="400" :infinite-scroll-immediate="false">
@@ -27,7 +59,7 @@
           @click="changeAccount(item)"
         >
           <div class="row-left">
-            <div class="row-icon" @click.stop="setAllReceive(item)">
+            <button type="button" class="row-icon" :aria-label="$t('toggleAllReceive')" :title="$t('toggleAllReceive')" @click.stop="setAllReceive(item)">
               <Icon
                 v-if="!item.allReceive"
                 icon="mingcute:mail-fill"
@@ -39,8 +71,13 @@
                 icon="flat-color-icons:folder"
                 width="15" height="15"
               />
-            </div>
-            <span class="row-email">{{ item.email }}</span>
+            </button>
+            <span class="row-email" :title="item.email" @mouseenter="startEmailMarquee" @mouseleave="stopEmailMarquee">
+              <span class="row-email-track">
+                <span class="row-email-copy">{{ item.email }}</span>
+                <span class="row-email-copy" aria-hidden="true">{{ item.email }}</span>
+              </span>
+            </span>
             <Icon
               v-if="item.sort > 0 && item.accountId !== userStore.user.account?.accountId"
               icon="mingcute:pin-fill"
@@ -49,29 +86,54 @@
             />
           </div>
           <div class="row-actions" @click.stop>
-            <Icon
-              icon="mingcute:copy-2-line"
-              width="15" height="15"
-              class="action-icon"
-              @click.stop="copyAccount(item.email)"
-            />
-            <el-dropdown trigger="click" placement="bottom-end">
-              <Icon
-                icon="mingcute:more-1-fill"
-                width="16" height="16"
-                class="action-icon"
-              />
+            <el-tooltip :content="$t('copy')" placement="top">
+              <button type="button" class="xi-icon-button" :aria-label="$t('copy')" @click.stop="copyAccount(item.email)">
+                <Icon icon="mingcute:copy-2-line" width="16" height="16" />
+              </button>
+            </el-tooltip>
+            <el-dropdown trigger="click" placement="bottom-end" @visible-change="onAccountMenuVisibility">
+              <button type="button" class="xi-icon-button" :aria-label="$t('moreNavigation')">
+                <Icon icon="mingcute:more-1-line" width="16" height="16" />
+              </button>
               <template #dropdown>
                 <el-dropdown-menu>
+                  <el-dropdown-item v-if="hasPerm('account:share')" @click="shareAccount = item; shareShow = true">
+                    <div class="row-menu-item"><Icon icon="mingcute:link-line" width="18" height="18"/><span>{{ $t('shareTitle') }}</span></div>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="foldersRef?.folders?.length" @mouseenter="openFolderMenu(item.accountId,$event)" @mouseleave="closeFolderMenu(item.accountId)" @click.stop.prevent="toggleFolderMenu(item.accountId,$event)">
+                    <div class="row-menu-item folder-submenu-trigger" role="button" tabindex="0" :aria-label="$t('mailboxCategorize')" :aria-expanded="folderMenuAccount===item.accountId" @focus="openFolderMenu(item.accountId,$event)" @keydown.enter.stop.prevent="toggleFolderMenu(item.accountId,$event)" @keydown.space.stop.prevent="toggleFolderMenu(item.accountId,$event)">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 10V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2m-1-4h12m-3.5-3.5L14 14l-3.5 3.5"/>
+                      </svg>
+                      <span>{{ $t('mailboxCategorize') }}</span>
+                      <Icon class="submenu-arrow" icon="mingcute:right-line" width="16" height="16" aria-hidden="true"/>
+                      <Teleport to="body">
+                        <div v-if="folderMenuAccount===item.accountId" class="account-folder-submenu-panel" role="menu" :aria-label="$t('mailboxCategorize')" :style="folderMenuPosition" @mouseenter="cancelFolderMenuClose" @mouseleave="closeFolderMenu(item.accountId)">
+                          <button type="button" class="folder-submenu-option" role="menuitem" @click.stop="selectFolderForAccount(item,0)">
+                            <Icon icon="mingcute:inbox-line" width="18" height="18"/><span>{{ $t('mailboxUnsorted') }}</span>
+                          </button>
+                          <button v-for="folder in foldersRef.folders" :key="folder.folderId" type="button" class="folder-submenu-option" role="menuitem" @click.stop="selectFolderForAccount(item,folder.folderId)">
+                            <Icon icon="mingcute:folder-line" width="18" height="18"/><span>{{ folder.name }}</span>
+                          </button>
+                        </div>
+                      </Teleport>
+                    </div>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="selectedFolder > 0" @click="foldersRef?.shift(item,'up')">
+                    <div class="row-menu-item"><Icon icon="mingcute:up-line" width="16" height="16"/><span>{{ $t('moveUp') }}</span></div>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="selectedFolder > 0" @click="foldersRef?.shift(item,'down')">
+                    <div class="row-menu-item"><Icon icon="mingcute:down-line" width="16" height="16"/><span>{{ $t('moveDown') }}</span></div>
+                  </el-dropdown-item>
                   <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">
                     <div class="row-menu-item">
-                      <Icon icon="mingcute:edit-2-line" width="16" height="16"/>
+                      <Icon icon="mingcute:edit-2-line" width="18" height="18"/>
                       <span>{{ $t('rename') }}</span>
                     </div>
                   </el-dropdown-item>
                   <el-dropdown-item
-                    v-if="item.accountId !== userStore.user.account.accountId"
-                    @click="item.sort > 0 ? cancelTop(item) : setAsTop(item, index)"
+                    v-if="selectedFolder === -1 && item.accountId !== userStore.user.account.accountId"
+                    @click="item.sort > 0 ? cancelTop(item) : setAsTop(item)"
                   >
                     <div class="row-menu-item">
                       <Icon :icon="item.sort > 0 ? 'mingcute:pin-line' : 'mingcute:pin-fill'" width="16" height="16"/>
@@ -79,7 +141,7 @@
                     </div>
                   </el-dropdown-item>
                   <el-dropdown-item
-                    v-if="item.accountId !== userStore.user.account?.accountId
+                    v-if="hasPerm('transfer:send') && item.accountId !== userStore.user.account?.accountId
                       && item.email?.toLowerCase() !== userStore.user.email?.toLowerCase()"
                     @click="openTransfer(item)"
                   >
@@ -106,7 +168,7 @@
         <!-- No search results -->
         <div v-if="searchKeyword && filteredAccounts.length === 0 && !loading" class="empty-search">
           <Icon icon="mingcute:search-line" width="22" height="22" />
-          <span>{{ $t('noMessagesFound') }}</span>
+          <span>{{ $t('noAccountsFound') }}</span>
         </div>
 
         <!-- Initial Loading Skeleton -->
@@ -146,8 +208,9 @@
       </div>
     </el-scrollbar>
 
+    <MailShareDialog v-model="shareShow" :account="shareAccount" />
     <!-- Add dialog -->
-    <el-dialog v-model="showAdd" :title="$t('addAccount')">
+    <el-dialog v-model="showAdd" :title="$t('addAccount')" append-to-body class="add-account-dialog">
       <div class="add-form">
         <div class="add-field">
           <label class="field-label">{{ $t('emailAccount') }}</label>
@@ -172,22 +235,15 @@
         </div>
         <div class="add-field">
           <label class="field-label">{{ $t('select') }}</label>
-          <el-select v-model="addForm.suffix" style="width: 100%">
+          <el-select v-model="addForm.suffix" filterable :aria-label="$t('selectEmailSuffix')" style="width: 100%">
             <el-option v-for="item in domainList" :key="item" :label="item" :value="item"/>
           </el-select>
         </div>
-        <div class="email-preview" v-if="addForm.email">
-          <Icon icon="mingcute:mail-line" width="13" height="13" />
+        <button type="button" class="email-preview" v-if="addForm.email" :aria-label="$t('copy') + ' ' + addForm.email + addForm.suffix" :title="$t('clickToCopy')" @click="copyAccount(addForm.email + addForm.suffix)">
+          <Icon icon="mingcute:mail-line" width="14" height="14" />
           <span class="email-preview-text">{{ addForm.email }}{{ addForm.suffix }}</span>
-          <el-tooltip :content="$t('clickToCopy')" placement="top" :show-after="200">
-            <Icon
-              icon="mingcute:copy-2-line"
-              width="14" height="14"
-              class="email-preview-copy"
-              @click="copyAccount(addForm.email + addForm.suffix)"
-            />
-          </el-tooltip>
-        </div>
+          <Icon icon="mingcute:copy-2-line" width="14" height="14" class="email-preview-copy" />
+        </button>
         <el-button class="btn" type="primary" @click="submit" :loading="addLoading">{{ $t('add') }}</el-button>
       </div>
       <div
@@ -223,6 +279,8 @@
 
 <script setup>
 import { Icon } from "@iconify/vue";
+import MailShareDialog from '@/components/MailShareDialog.vue';
+import MailboxFolders from './MailboxFolders.vue';
 import { nextTick, reactive, ref, computed, watch } from "vue";
 import {
   accountList,
@@ -251,6 +309,7 @@ const settingStore = useSettingStore();
 const emailStore = useEmailStore();
 
 const showAdd = ref(false);
+const shareShow = ref(false), shareAccount = ref(null);
 const addLoading = ref(false);
 const domainList = settingStore.domainList;
 const accounts = reactive([]);
@@ -264,6 +323,12 @@ const accountName = ref(null);
 const addRef = ref({});
 const scrollbarRef = ref({});
 const searchKeyword = ref('');
+const selectedFolder = ref(-1);
+const foldersRef = ref(null);
+const folderMenuAccount = ref(null);
+const folderMenuPosition = ref({});
+const coarsePointer = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+let folderMenuCloseTimer = null;
 let account = null;
 let turnstileId = null;
 const botJsError = ref(false);
@@ -276,6 +341,7 @@ const addForm = reactive({
 });
 let skeletonRows = 8;
 const queryParams = { size: 100 };
+let listGeneration = 0;
 
 const transferShow = ref(false);
 const transferLoading = ref(false);
@@ -292,12 +358,34 @@ const filteredAccounts = computed(() => {
   );
 });
 
+function startEmailMarquee(event) {
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const container = event.currentTarget;
+  const text = container.querySelector('.row-email-copy');
+  if (!text || text.scrollWidth <= container.clientWidth + 1) return;
+  const duration = Math.max(2.8, text.scrollWidth / 34);
+  container.style.setProperty('--email-marquee-duration', duration + 's');
+  container.classList.add('is-overflowing');
+}
+
+function stopEmailMarquee(event) {
+  const container = event.currentTarget;
+  container.classList.remove('is-overflowing');
+  container.style.removeProperty('--email-marquee-duration');
+}
+
 if (hasPerm('account:query')) {
   getAccountList();
 }
 
 watch(() => accountStore.changeUserAccountName, () => {
   if (accounts[0]) accounts[0].name = accountStore.changeUserAccountName;
+});
+
+watch(selectedFolder, () => refresh());
+
+watch(() => accountStore.mailboxRevision, () => {
+  if (hasPerm('account:query') && selectedFolder.value <= 0) refresh();
 });
 
 
@@ -379,16 +467,82 @@ function remove(acc) {
 }
 
 function refresh() {
-  if (loading.value) return;
+  listGeneration++;
   loading.value = false;
   followLoading.value = false;
   noLoading.value = false;
   queryParams.accountId = 0;
   queryParams.lastSort = null;
+  queryParams.folderId = selectedFolder.value;
   getSkeletonRows();
   scrollbarRef.value.setScrollTop(0);
   accounts.splice(0, accounts.length);
   getAccountList();
+}
+
+function setFolderMenuPosition(event) {
+  const rect = event.currentTarget.getBoundingClientRect();
+  const width = Math.min(190, window.innerWidth - 16);
+  const height = Math.min(320, (foldersRef.value?.folders?.length + 1) * 36 + 14, window.innerHeight - 16);
+  let left, top;
+  if (coarsePointer) {
+    left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    top = rect.bottom + height <= window.innerHeight - 8 ? rect.bottom + 2 : Math.max(8, rect.top - height - 2);
+  } else {
+    if (rect.right + width + 8 <= window.innerWidth) {
+      left = rect.right + 4;
+      top = Math.max(8, Math.min(rect.top, window.innerHeight - height - 8));
+    } else if (rect.left - width - 8 >= 8) {
+      left = rect.left - width - 4;
+      top = Math.max(8, Math.min(rect.top, window.innerHeight - height - 8));
+    } else {
+      left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      top = rect.bottom + height <= window.innerHeight - 8 ? rect.bottom + 2 : Math.max(8, rect.top - height - 2);
+    }
+  }
+  folderMenuPosition.value = {left: `${left}px`, top: `${top}px`, width: `${width}px`};
+}
+
+function openFolderMenu(accountId, event) {
+  if (coarsePointer) return;
+  cancelFolderMenuClose();
+  folderMenuAccount.value = accountId;
+  if (event) setFolderMenuPosition(event);
+}
+
+function toggleFolderMenu(accountId, event) {
+  if (!coarsePointer) return;
+  cancelFolderMenuClose();
+  if (folderMenuAccount.value === accountId) {
+    folderMenuAccount.value = null;
+    return;
+  }
+  folderMenuAccount.value = accountId;
+  setFolderMenuPosition(event);
+}
+
+function closeFolderMenu(accountId) {
+  if (coarsePointer || folderMenuAccount.value !== accountId) return;
+  cancelFolderMenuClose();
+  folderMenuCloseTimer = window.setTimeout(() => {
+    if (folderMenuAccount.value === accountId) folderMenuAccount.value = null;
+  }, 160);
+}
+
+function cancelFolderMenuClose() {
+  if (folderMenuCloseTimer !== null) window.clearTimeout(folderMenuCloseTimer);
+  folderMenuCloseTimer = null;
+}
+
+function onAccountMenuVisibility(visible) {
+  if (visible) return;
+  cancelFolderMenuClose();
+  folderMenuAccount.value = null;
+}
+
+async function selectFolderForAccount(item, folderId) {
+  folderMenuAccount.value = null;
+  await foldersRef.value?.moveTo(item, folderId);
 }
 
 function changeAccount(acc) {
@@ -401,12 +555,14 @@ function add() {
   setTimeout(() => { addRef.value.focus(); }, 100);
 }
 
-function setAsTop(acc, index) {
+function setAsTop(acc) {
   accountSetAsTop(acc.accountId).then(() => {
     ElMessage({ message: t('setSuccess'), type: 'success', plain: true });
+    const index = accounts.findIndex(item => item.accountId === acc.accountId);
+    if (index < 0) return;
     const [item] = accounts.splice(index, 1);
     item.sort = Math.max(1, item.sort || 0);
-    accounts.splice(1, 0, item);
+    accounts.splice(Math.min(1, accounts.length), 0, item);
   });
 }
 
@@ -428,21 +584,24 @@ async function copyAccount(email) {
 
 function getAccountList() {
   if (loading.value || followLoading.value || noLoading.value) return;
+  const generation = listGeneration;
   if (accounts.length === 0) { loading.value = true; }
   else { followLoading.value = true; }
   let start = Date.now();
   const accountId = accounts.length > 0 ? accounts.at(-1).accountId : 0;
   const lastSort = accounts.length > 0 ? accounts.at(-1).sort : null;
-  accountList(accountId, queryParams.size, lastSort).then(async list => {
+  accountList(accountId, queryParams.size, lastSort, selectedFolder.value, accounts.at(-1)?.folderPosition ?? 0).then(async list => {
     let duration = Date.now() - start;
     if (duration < 200) await sleep(200 - duration);
+    if (generation !== listGeneration) return;
     if (list.length < queryParams.size) noLoading.value = true;
-    if (accounts.length === 0 && list[0]) accountStore.currentAccount = list[0];
+    if (accounts.length === 0 && list[0]) changeAccount(list.find(item => item.accountId === accountStore.currentAccountId) || list[0]);
     accounts.push(...list);
     loading.value = false;
     followLoading.value = false;
     first = false;
   }).catch(() => {
+    if (generation !== listGeneration) return;
     loading.value = false;
     followLoading.value = false;
   });
@@ -510,6 +669,7 @@ function submit() {
     addLoading.value = false;
     showAdd.value = false;
     addForm.email = '';
+    if (!accountStore.currentAccountId) changeAccount(acc);
     accounts.push(acc);
     verifyToken = '';
     settingStore.settings.addVerifyOpen = acc.addVerifyOpen;
@@ -531,6 +691,47 @@ function submit() {
 <style>
 path[fill="#ffdda1"] { fill: #ffdd7d; }
 </style>
+<style>
+.add-account-dialog.el-dialog { width:min(400px, calc(100vw - 40px)) !important; margin-inline:auto !important; }
+.folder-submenu-trigger .submenu-arrow { margin-left:auto; color:var(--el-text-color-placeholder); }
+.account-folder-submenu-panel {
+  position:fixed;
+  z-index:5000;
+  width:190px;
+  max-height:min(50vh,320px);
+  overflow:auto;
+  padding:5px;
+  border:1px solid var(--el-border-color-light);
+  border-radius:6px;
+  background:var(--el-bg-color-overlay);
+  box-shadow:var(--el-box-shadow-light);
+}
+.folder-submenu-option {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  min-height:32px;
+  padding:0 9px;
+  border:0;
+  border-radius:4px;
+  color:var(--el-text-color-regular);
+  background:transparent;
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
+}
+.folder-submenu-option:hover,.folder-submenu-option:focus-visible {
+  color:var(--el-dropdown-menuItem-hover-color);
+  background:var(--el-dropdown-menuItem-hover-fill);
+  outline:none;
+}
+.folder-submenu-option svg { flex:0 0 18px; }
+.folder-submenu-option span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (pointer:coarse) {
+  .account-folder-submenu-panel { max-height:40vh; }
+}
+</style>
 <style scoped lang="scss">
 .account-box {
   border-right: 1px solid var(--el-border-color-lighter) !important;
@@ -544,43 +745,40 @@ path[fill="#ffdda1"] { fill: #ffdd7d; }
 .head-opt {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 42px;
+  gap: 8px;
+  min-height: 42px;
   border-bottom: 1px solid var(--el-border-color-lighter);
-  padding: 0 8px;
+  padding: 3px 10px;
   flex-shrink: 0;
-
-  .icon {
-    cursor: pointer;
-    flex-shrink: 0;
-    color: var(--el-text-color-secondary);
-    transition: color 0.15s;
-    &:hover { color: var(--el-text-color-primary); }
-  }
 
   .search-input {
     flex: 1;
     min-width: 0;
+    height: 34px;
     :deep(.el-input__wrapper) {
-      padding: 0 6px;
+      min-height: 34px;
+      padding: 0 9px;
       box-shadow: none !important;
       background: var(--base-fill);
       border-radius: var(--xi-radius-sm);
+      transition: none;
+      &:hover, &.is-focus {
+        background: var(--base-fill);
+        box-shadow: none !important;
+      }
     }
     :deep(.el-input__inner) {
-      font-size: 12px;
+      font-size: 13px;
     }
-  }
-
-  .refresh {
-    color: var(--el-text-color-placeholder);
-    &:hover { color: var(--el-text-color-primary); }
+    :deep(.el-input__prefix-inner) { color: var(--el-text-color-secondary); }
   }
 }
 
 .scrollbar {
   flex: 1;
+  min-height: 0;
   overflow: hidden;
+  :deep(.el-scrollbar__wrap) { overscroll-behavior-y: contain; }
 }
 
 .account-row {
@@ -588,7 +786,7 @@ path[fill="#ffdda1"] { fill: #ffdd7d; }
   align-items: center;
   justify-content: space-between;
   padding: 0 8px;
-  height: 34px;
+  height: 32px;
   cursor: pointer;
   border-radius: var(--xi-radius-sm);
   margin: 1px 6px;
@@ -614,24 +812,56 @@ path[fill="#ffdda1"] { fill: #ffdd7d; }
     flex: 1;
 
     .row-icon {
-      flex-shrink: 0;
-      display: flex;
+      flex: 0 0 26px;
+      width: 26px;
+      height: 26px;
+      display: inline-flex;
       align-items: center;
+      justify-content: center;
       cursor: pointer;
-      padding: 2px;
+      padding: 0;
+      border: 0;
       border-radius: 4px;
+      background: transparent;
+      color: inherit;
+      flex-shrink: 0;
       transition: background 0.15s;
+      &:focus-visible { outline: 2px solid var(--el-color-primary-light-5); outline-offset: 1px; }
       &:hover { background: var(--el-fill-color); }
       .icon-inbox { color: #f59e0b; }
     }
 
     .row-email {
+      display: block;
       font-size: 12.5px;
+      min-width: 0;
       overflow: hidden;
       white-space: nowrap;
-      text-overflow: ellipsis;
       color: var(--el-text-color-regular);
-      line-height: 1;
+      line-height: 1.5;
+      padding-block: 1px;
+
+      .row-email-track { display: block; width: 100%; overflow: hidden; }
+      .row-email-copy {
+        display: block;
+        width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .row-email-copy[aria-hidden="true"] { display: none; }
+      &.is-overflowing .row-email-track {
+        display: inline-flex;
+        width: max-content;
+        animation: mailbox-address-marquee var(--email-marquee-duration, 5s) linear infinite;
+      }
+      &.is-overflowing .row-email-copy {
+        display: block;
+        width: auto;
+        overflow: visible;
+        text-overflow: clip;
+        flex: none;
+        padding-right: 24px;
+      }
     }
 
     .pin-flag {
@@ -649,18 +879,38 @@ path[fill="#ffdda1"] { fill: #ffdd7d; }
     opacity: 0;
     transition: opacity 0.15s;
 
-    .action-icon {
-      cursor: pointer;
-      padding: 3px;
-      border-radius: 4px;
-      color: var(--el-text-color-secondary);
-      transition: all 0.15s;
-      &:hover {
-        background: var(--el-fill-color);
-        color: var(--el-text-color-primary);
-      }
-    }
+    &:focus-within { opacity: 1; }
   }
+
+  &:focus-within .row-actions { opacity: 1; }
+
+  @media (pointer: coarse) {
+    min-height: 38px;
+    .row-icon { flex-basis: 32px; width: 32px; height: 32px; }
+    .row-actions { opacity: 1; }
+  }
+}
+
+.dark .account-row .row-actions .xi-icon-button {
+  &:hover, &:focus-visible { background: rgb(255 255 255 / 4%); }
+  @media (hover: none) {
+    &:hover:not(:focus-visible) { background: transparent; }
+  }
+}
+
+@keyframes mailbox-address-marquee {
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row-email.is-overflowing .row-email-track { animation: none; }
+}
+
+@media (max-width: 767px) {
+  .head-opt { min-height: 44px; gap: 6px; padding: 3px 8px; }
+  .head-opt .search-input { height: 34px; }
+  .head-opt .search-input :deep(.el-input__wrapper) { min-height: 34px; }
+  .account-row { min-height: 38px; }
 }
 
 .skeleton-row {
@@ -677,9 +927,9 @@ path[fill="#ffdda1"] { fill: #ffdd7d; }
   line-height: 1;
 
   svg {
-    flex: 0 0 16px;
-    width: 16px;
-    height: 16px;
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
   }
 }
 
@@ -754,6 +1004,13 @@ path[fill="#ffdda1"] { fill: #ffdd7d; }
   color: var(--el-color-primary);
   font-family: monospace;
   border: 1px solid var(--el-border-color-lighter);
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover { border-color: var(--el-color-primary-light-5); background: var(--el-color-primary-light-9); }
+  &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+  > svg { flex-shrink: 0; }
 
   .email-preview-text {
     flex: 1;

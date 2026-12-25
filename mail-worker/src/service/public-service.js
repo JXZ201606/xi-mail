@@ -11,16 +11,55 @@ import { t } from '../i18n/i18n';
 import settingService from './setting-service';
 import reqUtils from '../utils/req-utils';
 import dayjs from 'dayjs';
-import { isDel, roleConst } from '../const/entity-const';
+import { isDel, roleConst, userConst } from '../const/entity-const';
 import email from '../entity/email';
 import userService from './user-service';
 import KvConst from '../const/kv-const';
+import subWorkerService from './sub-worker-service';
+import securityRateLimit from './security-rate-limit-service';
+import { assertStrongPassword } from '../utils/password-policy';
+import { checkPasswordLogin, recordPasswordLoginFailure } from './password-login-policy';
 
 const publicService = {
+	mailSearchCondition(column, value) {
+		if (typeof value !== 'string') throw new BizError(t('paramsError'));
+		const pattern = value.trim();
+		if (!pattern) return sql`1=1`;
+		if (pattern.length > 512) throw new BizError(t('paramsError'));
+		const emailField = column === email.toEmail || column === email.sendEmail;
+		const isAddress = text => text.length <= 320 && !text.includes('%') && /^[^\s@]+@[^\s@]+$/.test(text);
+		if (emailField && isAddress(pattern)) return column === email.sendEmail
+			? sql`${column} COLLATE NOCASE = ${pattern}`
+			: sql`instr(lower(${column}), lower(${pattern})) > 0`;
+		if (emailField && pattern.length > 2 && pattern.startsWith('%') && pattern.endsWith('%') && isAddress(pattern.slice(1, -1))) {
+			const address = pattern.slice(1, -1);
+			return column === email.sendEmail
+				? sql`${column} COLLATE NOCASE = ${address}`
+				: sql`instr(lower(${column}), lower(${address})) > 0`;
+		}
+		// Keep short legacy LIKE patterns compatible. D1 rejects longer patterns;
+		// translate common long address searches to native string operations.
+		if (new TextEncoder().encode(pattern).length <= 48) return sql`${column} COLLATE NOCASE LIKE ${pattern}`;
+		if (!pattern.includes('%')) return sql`${column} COLLATE NOCASE = ${pattern}`;
+		if (pattern.startsWith('%') && pattern.endsWith('%') && pattern.length > 2) {
+			return sql`instr(lower(${column}), lower(${pattern.slice(1, -1)})) > 0`;
+		}
+		if (pattern.endsWith('%') && !pattern.startsWith('%')) {
+			const prefix = pattern.slice(0, -1);
+			return sql`substr(lower(${column}), 1, length(${prefix})) = lower(${prefix})`;
+		}
+		if (pattern.startsWith('%') && !pattern.endsWith('%')) {
+			const suffix = pattern.slice(1);
+			return sql`substr(lower(${column}), -length(${suffix})) = lower(${suffix})`;
+		}
+		throw new BizError(t('paramsError'));
+	},
 
 	async emailList(c, params) {
 
 		let { toEmail, content, subject, sendName, sendEmail, timeSort, num, size, type , isDel } = params
+
+		await subWorkerService.syncAll(c);
 
 		const query = orm(c).select({
 				emailId: email.emailId,
@@ -52,23 +91,23 @@ const publicService = {
 		let conditions = []
 
 		if (toEmail) {
-			conditions.push(sql`${email.toEmail} COLLATE NOCASE LIKE ${toEmail}`)
+			conditions.push(this.mailSearchCondition(email.toEmail, toEmail))
 		}
 
 		if (sendEmail) {
-			conditions.push(sql`${email.sendEmail} COLLATE NOCASE LIKE ${sendEmail}`)
+			conditions.push(this.mailSearchCondition(email.sendEmail, sendEmail))
 		}
 
 		if (sendName) {
-			conditions.push(sql`${email.name} COLLATE NOCASE LIKE ${sendName}`)
+			conditions.push(this.mailSearchCondition(email.name, sendName))
 		}
 
 		if (subject) {
-			conditions.push(sql`${email.subject} COLLATE NOCASE LIKE ${subject}`)
+			conditions.push(this.mailSearchCondition(email.subject, subject))
 		}
 
 		if (content) {
-			conditions.push(sql`${email.content} COLLATE NOCASE LIKE ${content}`)
+			conditions.push(this.mailSearchCondition(email.content, content))
 		}
 
 		if (type || type === 0) {
@@ -96,14 +135,18 @@ const publicService = {
 	},
 
 	async addUser(c, params) {
-		const { list } = params;
+		const list = params?.list;
 
+		if (!Array.isArray(list) || list.length > 100) throw new BizError(t('paramsError'));
 		if (list.length === 0) return;
 
 		for (const emailRow of list) {
-			if (!verifyUtils.isEmail(emailRow.email)) {
+			if (!emailRow || typeof emailRow.email !== 'string' || emailRow.email.length > 320 || !verifyUtils.isEmail(emailRow.email)) {
 				throw new BizError(t('notEmail'));
 			}
+			emailRow.email = emailRow.email.trim().toLowerCase();
+			if (emailRow.password !== undefined && emailRow.password !== null && emailRow.password !== '') assertStrongPassword(emailRow.password);
+			if (emailRow.roleName !== undefined && typeof emailRow.roleName !== 'string') throw new BizError(t('paramsError'));
 
 			const setting = await settingService.query(c);
 			if (!settingService.isDomainValid(setting, emailUtils.getDomain(emailRow.email))) {
@@ -138,17 +181,16 @@ const publicService = {
 			}
 
 			const userSql = `INSERT INTO user (email, password, salt, type, os, browser, active_ip, create_ip, device, active_time, create_time)
-			VALUES ('${email}', '${hash}', '${salt}', '${type}', '${os}', '${browser}', '${activeIp}', '${activeIp}', '${device}', '${activeTime}', '${activeTime}')`
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 			const accountSql = `INSERT INTO account (email, name, user_id)
-			VALUES ('${email}', '${emailUtils.getName(email)}', 0);`;
+			VALUES (?, ?, (SELECT user_id FROM user WHERE email = ?));`;
 
-			userList.push(c.env.db.prepare(userSql));
-			userList.push(c.env.db.prepare(accountSql));
+			userList.push(c.env.db.prepare(userSql).bind(email,hash,salt,type,os,browser,activeIp,activeIp,device,activeTime,activeTime));
+			userList.push(c.env.db.prepare(accountSql).bind(email,emailUtils.getName(email),email));
 
 		}
 
-		userList.push(c.env.db.prepare(`UPDATE account SET user_id = (SELECT user_id FROM user WHERE user.email = account.email) WHERE user_id = 0;`))
 
 		try {
 			await c.env.db.batch(userList);
@@ -175,16 +217,25 @@ const publicService = {
 
 	async verifyUser(c, params) {
 
-		const { email, password } = params
+		const email = typeof params?.email === 'string' ? params.email.trim().toLowerCase() : '';
+		const password = params?.password;
+		if (!email || email.length > 320 || typeof password !== 'string' || !password || password.length > 256)
+			throw new BizError(t('invalidCredentials'));
+		await checkPasswordLogin(c, email, params.token);
 
 		const userRow = await userService.selectByEmailIncludeDel(c, email);
 
 		// 三种失败统一文案，避免用于枚举管理员邮箱
-		if (email !== c.env.admin
-			|| !userRow || userRow.isDel === isDel.DELETE
-			|| !await cryptoUtils.verifyPassword(password, userRow.salt, userRow.password)) {
-			throw new BizError(t('IncorrectPwd'));
+		const valid = await cryptoUtils.verifyPassword(password, userRow?.salt || 'xi-mail-login-dummy-salt', userRow?.password || cryptoUtils.DUMMY_HASH);
+		if (email !== c.env.admin.toLowerCase() || !userRow || userRow.isDel === isDel.DELETE || userRow.status === userConst.status.BAN || !valid) {
+			await recordPasswordLoginFailure(c);
+			throw new BizError(t('invalidCredentials'));
 		}
+		const { default: twoFactor } = await import('./two-factor-service');
+		const factor = await twoFactor.row(c, userRow.userId);
+		if (factor) await twoFactor.consume(c, factor, params.code);
+		await securityRateLimit.loginSuccess(c, email);
+		await userService.upgradePasswordHash(c, userRow, password);
 	}
 
 }

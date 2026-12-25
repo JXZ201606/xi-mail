@@ -1,14 +1,27 @@
 <template>
   <div class="box">
-    <div class="header-actions">
-      <Icon class="icon" icon="mingcute:left-line" width="18" height="18" @click="handleBack"/>
-      <Icon v-perm="'email:delete'" class="icon" icon="mingcute:delete-2-line" width="18" height="18" @click="handleDelete"/>
-      <span class="star" v-if="emailStore.contentData.showStar">
-        <Icon class="icon" @click="changeStar" v-if="email.isStar" icon="fluent-color:star-16" width="20" height="20"/>
-        <Icon class="icon" @click="changeStar" v-else icon="mingcute:star-line" width="18" height="18"/>
-      </span>
-      <Icon class="icon" v-if="emailStore.contentData.showReply" v-perm="'email:send'"  @click="openReply" icon="mingcute:back-2-line" width="18" height="18" />
-      <Icon class="icon" v-if="emailStore.contentData.showReply" v-perm="'email:send'"  @click="openForward" icon="mingcute:share-forward-line" width="18" height="18" />
+    <div class="header-actions page-action-strip">
+      <el-tooltip :content="$t('messageBack')" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t('messageBack')" @click="handleBack"><Icon icon="mingcute:left-line" width="18" height="18"/></button>
+      </el-tooltip>
+      <el-tooltip v-if="hasPerm('email:delete')" :content="$t('delete')" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t('delete')" @click="handleDelete"><Icon icon="mingcute:delete-2-line" width="18" height="18"/></button>
+      </el-tooltip>
+      <el-tooltip v-if="emailStore.contentData.showStar" :content="$t(email.isStar ? 'messageRemoveStar' : 'messageAddStar')" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t(email.isStar ? 'messageRemoveStar' : 'messageAddStar')" :aria-pressed="!!email.isStar" @click="changeStar">
+          <Icon v-if="email.isStar" icon="fluent-color:star-16" width="18" height="18"/>
+          <Icon v-else icon="mingcute:star-line" width="18" height="18"/>
+        </button>
+      </el-tooltip>
+      <el-tooltip v-if="emailStore.contentData.showReply && hasPerm('email:send')" :content="$t('reply')" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t('reply')" @click="openReply"><Icon icon="mingcute:back-2-line" width="18" height="18"/></button>
+      </el-tooltip>
+      <el-tooltip v-if="emailStore.contentData.showReply && hasPerm('email:send')" :content="$t('forward')" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t('forward')" @click="openForward"><Icon icon="mingcute:share-forward-line" width="18" height="18"/></button>
+      </el-tooltip>
+      <el-tooltip v-if="settingStore.settings.translation?.mailTranslation!==false" :content="$t('mailTranslation')" :trigger-keys="[]">
+        <button type="button" class="xi-icon-button" :aria-label="$t('mailTranslation')" :aria-expanded="showTranslation" @click="showTranslation=!showTranslation"><Icon icon="mingcute:translate-2-line" width="18" height="18"/></button>
+      </el-tooltip>
     </div>
     <div></div>
     <el-scrollbar class="scrollbar">
@@ -17,31 +30,36 @@
           {{ email.subject }}
         </div>
         <div class="content">
-          <div class="email-info">
+          <div class="email-info" :class="{'is-translating':showTranslation}">
             <div>
               <div class="send"><span class="send-source">{{$t('from')}}</span>
                 <div class="send-name">
                   <span class="send-name-title">{{ email.name }}</span>
-                  <span><{{ email.sendEmail }}></span>
+                  <span class="send-address">&lt;{{ email.sendEmail }}&gt;</span>
                 </div>
               </div>
               <div class="receive"><span class="source">{{$t('recipient')}}</span><span class="receive-email">{{  formateReceive(email.recipient) }}</span></div>
+              <div class="receive" v-if="formatRecipientList(email.cc)"><span class="source">{{$t('cc')}}</span><span class="receive-email">{{ formatRecipientList(email.cc) }}</span></div>
+              <div class="receive" v-if="email.type === 1 && formatRecipientList(email.bcc)"><span class="source">{{$t('bcc')}}</span><span class="receive-email">{{ formatRecipientList(email.bcc) }}</span></div>
               <div class="date">
                 <div>{{ formatDetailDate(email.createTime) }}</div>
               </div>
-              <div class="code-row" v-if="email.code" @click="copyEmailCode(email.code)">
+              <button type="button" class="code-row" v-if="email.code" :title="$t('copy')" :aria-label="$t('copy') + ' ' + email.code" @click="copyEmailCode(email.code)">
                 <Icon icon="mingcute:copy-2-line" width="14" height="14"/>
                 <span>{{ email.code }}</span>
-              </div>
+              </button>
             </div>
             <el-alert v-if="email.status === 3" :closable="false" :title="toMessage(email.message)" class="email-msg" type="error" show-icon />
             <el-alert v-if="email.status === 4" :closable="false" :title="$t('complained')" class="email-msg" type="warning" show-icon />
             <el-alert v-if="email.status === 5" :closable="false" :title="$t('delayed')" class="email-msg" type="warning" show-icon />
+            <el-alert v-if="email.attachmentsPurged" :closable="false" :title="$t('attachmentPurgedNotice')" class="email-msg" type="info" show-icon />
           </div>
           <el-scrollbar class="htm-scrollbar" :class="email.attList.length === 0 ? 'bottom-distance' : ''">
-            <el-skeleton v-if="contentLoading" class="content-skeleton" :rows="6" animated />
-            <ShadowHtml class="shadow-html" :html="formatImage(email.content)" v-else-if="email.content" />
-            <pre v-else class="email-text" >{{email.text}}</pre>
+            <MailTranslation :open="showTranslation" :email-id="email.emailId" :format-html="formatImage" @close="showTranslation=false">
+              <el-skeleton v-if="contentLoading" class="content-skeleton" :rows="6" animated />
+              <ShadowHtml class="shadow-html" :html="formatImage(email.content)" v-else-if="email.content" />
+              <pre v-else class="email-text">{{email.text}}</pre>
+            </MailTranslation>
           </el-scrollbar>
           <div class="att" v-if="email.attList.length > 0">
             <div class="att-title">
@@ -59,10 +77,12 @@
                 </div>
                 <div class="att-size">{{ formatBytes(att.size) }}</div>
                 <div class="opt-icon att-icon">
-                  <Icon v-if="isImage(att.filename)" icon="mingcute:eye-2-line" width="20" height="20" @click="showImage(att.key)"/>
-                  <a :href="cvtR2Url(att.key)" download>
-                    <Icon icon="mingcute:download-2-line" width="20" height="20"/>
-                  </a>
+                  <el-tooltip v-if="isImage(att.filename)" :content="$t('preview')" :trigger-keys="[]">
+                    <button type="button" class="xi-icon-button" :aria-label="$t('preview')" @click="showImage(att.key)"><Icon icon="mingcute:eye-2-line" width="18" height="18"/></button>
+                  </el-tooltip>
+                  <el-tooltip :content="$t('downloadAttachment')" :trigger-keys="[]">
+                    <a class="xi-icon-button" :aria-label="$t('downloadAttachment')" :href="attachmentUrl(att.key)" @click.prevent="downloadAttachment(att)" download referrerpolicy="no-referrer"><Icon icon="mingcute:download-2-line" width="18" height="18"/></a>
+                  </el-tooltip>
                 </div>
               </div>
             </div>
@@ -90,13 +110,15 @@ import {useAccountStore} from "@/store/account.js";
 import {formatDetailDate} from "@/utils/day.js";
 import {starAdd, starCancel} from "@/request/star.js";
 import {getExtName, formatBytes} from "@/utils/file-utils.js";
-import {cvtR2Url,toOssDomain} from "@/utils/convert.js";
+import {cvtR2Url,toOssDomain,formatPrivateImages} from "@/utils/convert.js";
 import {getIconByName} from "@/utils/icon-utils.js";
 import {useSettingStore} from "@/store/setting.js";
 import {allEmailDelete} from "@/request/all-email.js";
 import {useUiStore} from "@/store/ui.js";
 import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
+import {hasPerm} from '@/perm/perm.js';
+import MailTranslation from '@/components/MailTranslation.vue';
 
 const uiStore = useUiStore();
 const settingStore = useSettingStore();
@@ -107,6 +129,7 @@ const email = emailStore.contentData.email
 const showPreview = ref(false)
 const srcList = reactive([])
 const contentLoading = ref(false)
+const showTranslation = ref(false)
 
 const { t } = useI18n()
 watch(() => accountStore.currentAccountId, () => {
@@ -115,12 +138,15 @@ watch(() => accountStore.currentAccountId, () => {
 
 onMounted(() => {
   if (emailStore.contentData.showUnread && email.unread === EmailUnreadEnum.UNREAD) {
-    email.unread = EmailUnreadEnum.READ;
-    emailRead([email.emailId]);
+    emailRead([email.emailId]).then(() => {
+      email.unread = EmailUnreadEnum.READ;
+    }).catch(() => {
+      // Keep the unread indicator on failure. The HTTP interceptor shows the error.
+    });
   }
 
   // 列表只带摘要，进入详情时懒加载完整正文
-  if (!email.contentFull) {
+  if (!email.contentFull || !(email.attachmentUrlsExpireAt > Date.now()+60000)) {
     contentLoading.value = !email.content && !email.text
     ensureEmailContent(email).finally(() => {
       contentLoading.value = false
@@ -154,14 +180,15 @@ async function copyEmailCode(code) {
 }
 
 function formatImage(content) {
-  content = content || '';
-  const domain = settingStore.settings.r2Domain;
+  content = formatPrivateImages(content,email.attachmentUrls);
+  const domain = settingStore.settings.objectProxyBase || settingStore.settings.r2Domain;
   return  content.replace(/{{domain}}/g, toOssDomain(domain) + '/');
 }
 
-function showImage(key) {
+async function showImage(key) {
   if (!isImage(key)) return;
-  const url = cvtR2Url(key)
+  try {await ensureEmailContent(email)} catch {return;}
+  const url = attachmentUrl(key)
   srcList.length = 0
   srcList.push(url)
   showPreview.value = true
@@ -171,9 +198,28 @@ function isImage(filename) {
   return ['png', 'jpg', 'jpeg', 'bmp', 'gif','jfif'].includes(getExtName(filename))
 }
 
+function attachmentUrl(key) { return email.attachmentUrls?.[key] || cvtR2Url(key); }
+
+async function downloadAttachment(att) {
+  try {await ensureEmailContent(email)} catch {return;}
+  const url=email.attachmentUrls?.[att.key];
+  if (!url) return;
+  const link=document.createElement('a');
+  link.href=url;link.download=att.filename || '';link.referrerPolicy='no-referrer';link.click();
+}
+
 function formateReceive(recipient) {
-  recipient = JSON.parse(recipient)
-  return recipient.map(item => item.address).join(', ')
+  try {
+    recipient = typeof recipient === 'string' ? JSON.parse(recipient) : recipient
+    return Array.isArray(recipient) ? recipient.map(item => item.address || item).join(', ') : ''
+  } catch { return '' }
+}
+
+function formatRecipientList(recipients) {
+  try {
+    const parsed = typeof recipients === 'string' ? JSON.parse(recipients) : recipients
+    return Array.isArray(parsed) ? parsed.map(item => item.address || item).join(', ') : ''
+  } catch { return '' }
 }
 
 function changeStar() {
@@ -234,11 +280,15 @@ const handleDelete = () => {
     }
 
     router.back()
+  }).catch(error => {
+    if (error !== 'cancel' && error !== 'close') console.error(error)
   })
 }
 </script>
 <style scoped lang="scss">
 .box {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: hidden;
 }
@@ -247,23 +297,16 @@ const handleDelete = () => {
   padding: 10px 16px;
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--mobile-toolbar-gap, 12px);
+  flex-shrink: 0;
   border-bottom: 1px solid var(--el-border-color-lighter);
   font-size: 18px;
-  .star {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 21px;
-  }
-  .icon {
-    cursor: pointer;
-  }
 }
 
 
 .scrollbar {
-  height: calc(100% - 38px);
+  flex: 1;
+  min-height: 0;
   width: 100%;
 }
 
@@ -372,6 +415,9 @@ const handleDelete = () => {
       @media (max-width: 1024px) {
         margin-bottom: 15px;
       }
+      &.is-translating {
+        margin-bottom: 0;
+      }
       .date {
         color: var(--regular-text-color);
         margin-bottom: 6px;
@@ -388,9 +434,17 @@ const handleDelete = () => {
         margin-bottom: 6px;
 
         .send-name {
+          min-width: 0;
           color: var(--regular-text-color);
           display: flex;
           flex-wrap: wrap;
+          overflow-wrap: anywhere;
+        }
+
+        .send-name > span {
+          min-width: 0;
+          max-width: 100%;
+          overflow-wrap: anywhere;
         }
 
         .send-name-title {
@@ -411,6 +465,7 @@ const handleDelete = () => {
       }
 
       .send-source {
+        flex-shrink: 0;
         white-space: nowrap;
         font-weight: bold;
         padding-right: 10px;
@@ -448,6 +503,7 @@ const handleDelete = () => {
 }
 
 .code-row {
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
   gap: 5px;

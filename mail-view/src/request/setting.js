@@ -4,12 +4,27 @@ export function settingSet(setting) {
     return http.put('/setting/set',setting)
 }
 
+export function blockSenderDomains(domains) {
+    return http.post('/setting/senderDomain/block',{domains})
+}
+export function testS3Connection(form) {
+    return http.post('/setting/s3/test',form,{timeout:25000})
+}
+
 export function settingQuery() {
     return http.get('/setting/query')
 }
 
 export function websiteConfig() {
     return http.get('/setting/websiteConfig')
+}
+
+export function clientConfig() {
+    return http.get('/setting/clientConfig')
+}
+
+export function noticeUpdates(revision) {
+    return http.get('/setting/notices', {params:{revision}, noMsg:true})
 }
 
 export function setBackground(background) {

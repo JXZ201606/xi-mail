@@ -10,19 +10,13 @@ import emailUtils from '../utils/email-utils';
 import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
+import { notifyFeishu } from '../service/feishu-service';
 import aiService from '../service/ai-service';
+import { managedSender, authenticatedSender, managedDomainList } from '../utils/sender-auth';
 
-function matchDomainList(list, address) {
-	if (!address) return false;
-	const atIdx = address.lastIndexOf('@');
-	if (atIdx === -1) return false;
-	const senderDomain = address.slice(atIdx + 1).toLowerCase().trim().replace(/[>)]+$/, '');
-	return list.some(item => {
-		const d = item.toLowerCase().trim().replace(/^@/, '');
-		if (!d) return false;
-		return senderDomain === d || senderDomain.endsWith('.' + d);
-	});
-}
+import { matchSenderList as matchDomainList, safeSenderName } from '../utils/sender-filter';
+import attachmentPolicyService from '../service/attachment-policy-service';
+import BizError from '../error/biz-error';
 
 export async function email(message, env, ctx) {
 
@@ -44,7 +38,8 @@ export async function email(message, env, ctx) {
 			senderDomainWhitelist,
 			aiCode,
 			aiCodeFilter,
-			aiModel
+			aiModel,
+			domainList
 		} = await settingService.query({ env });
 
 		if (receive === settingConst.receive.CLOSE) {
@@ -86,6 +81,11 @@ export async function email(message, env, ctx) {
 		}
 
 		const email = await PostalMime.parse(content);
+		if (managedSender(email.from?.address, managedDomainList({ domainList, domainMapping }, env))
+			&& !authenticatedSender(email.from?.address, message.headers?.get('Authentication-Results'))) {
+			message.setReject('Sender authentication failed');
+			return;
+		}
 
 		if (isWhitelistMode) {
 			// Whitelist mode: only authorized sender domains may deliver.
@@ -142,7 +142,7 @@ export async function email(message, env, ctx) {
 
 			let { banEmail, availDomain } = await roleService.selectByUserId({ env: env }, account.userId);
 
-			if (!roleService.hasAvailDomainPerm(availDomain, recipientTo)) {
+			if (!roleService.isPrimaryEmail(userRow.email, account.email) && !roleService.hasAvailDomainPerm(availDomain, recipientTo)) {
 				message.setReject('The recipient is not authorized to use this domain.');
 				return;
 			}
@@ -163,13 +163,21 @@ export async function email(message, env, ctx) {
 			|| email.to.find(item => item.address === message.to)?.name
 			|| '';
 
+		try {
+			await attachmentPolicyService.assertAllowed({ env }, email.attachments || []);
+		} catch (error) {
+			if (!(error instanceof BizError)) throw error;
+			message.setReject(error.message.replace(/[\r\n]/g, ' ').slice(0, 200));
+			return;
+		}
+
 		const code = await aiService.extractCode({ env }, email, { aiCode, aiCodeFilter, aiModel });
 
 		const params = {
 			toEmail: recipientTo,
 			toName: toName,
 			sendEmail: email.from.address,
-			name: email.from.name || emailUtils.getName(email.from.address),
+			name: safeSenderName(email.from.name, email.from.address) || emailUtils.getName(email.from.address),
 			subject: email.subject,
 			content: email.html,
 			text: email.text,
@@ -191,7 +199,7 @@ export async function email(message, env, ctx) {
 
 		for (let item of email.attachments) {
 			let attachment = { ...item };
-			attachment.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(attachment.content) + fileUtils.getExtFileName(item.filename);
+			attachment.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(attachment.content, env.jwt_secret) + fileUtils.getExtFileName(item.filename);
 			attachment.size = item.content.length ?? item.content.byteLength;
 			attachments.push(attachment);
 			if (attachment.contentId) {
@@ -228,10 +236,11 @@ export async function email(message, env, ctx) {
 
 		}
 
-		//转发到TG
-		if (tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId) {
-			await telegramService.sendEmailToBot({ env }, emailRow)
-		}
+		await Promise.all([
+			notifyFeishu({ env }, emailRow),
+			tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId
+				? telegramService.sendEmailToBot({ env }, emailRow, account) : undefined,
+		]);
 
 		//转发到其他邮箱
 		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {

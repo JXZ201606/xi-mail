@@ -1,13 +1,12 @@
+import { inList } from '../lib/d1-list';
 import BizError from '../error/biz-error';
 import accountService from './account-service';
 import accountEntity from '../entity/account';
 import settingService from './setting-service';
 import orm from '../entity/orm';
 import user from '../entity/user';
-import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, sql, ne, exists, notExists, getTableColumns, or } from 'drizzle-orm';
 import { emailConst, isDel, roleConst, userConst } from '../const/entity-const';
-import kvConst from '../const/kv-const';
-import KvConst from '../const/kv-const';
 import cryptoUtils from '../utils/crypto-utils';
 import emailService from './email-service';
 import dayjs from 'dayjs';
@@ -18,11 +17,62 @@ import saltHashUtils from '../utils/crypto-utils';
 import constant from '../const/constant';
 import { t } from '../i18n/i18n'
 import reqUtils from '../utils/req-utils';
-import {oauth} from "../entity/oauth";
+import { oauthBinding } from '../entity/oauth-binding';
+import oauthBindingService from './oauth-binding-service';
+import { OAUTH_PROVIDERS } from '../const/oauth-providers';
 import oauthService from "./oauth-service";
 import accountTransfer from '../entity/account-transfer';
 import userContext from '../security/user-context';
 import sessionService from './session-service';
+import securityRateLimit from './security-rate-limit-service';
+import { assertStrongPassword } from '../utils/password-policy';
+
+function filterValues(value, valid) {
+	if (value == null || value === '') return [];
+	const values = [...new Set(String(value).split(','))];
+	if (!values.every(valid)) throw new BizError(t('paramsError'), 400);
+	return values;
+}
+
+function userFilterConditions(c, { status, isDel: deleted, roleId, provider }) {
+	const conditions = [];
+	const statuses = filterValues(String(status) === '-1' ? '' : status, value => ['-2', '0', '1'].includes(value));
+	if (Number(deleted) === 1) {
+		conditions.push(eq(user.isDel, isDel.DELETE));
+	} else if (statuses.length) {
+		const activeStatuses = statuses.filter(value => value !== '-2').map(Number);
+		conditions.push(or(
+			statuses.includes('-2') ? eq(user.isDel, isDel.DELETE) : undefined,
+			activeStatuses.length ? and(eq(user.isDel, isDel.NORMAL), inArray(user.status, activeStatuses)) : undefined
+		));
+	}
+
+	const roles = filterValues(roleId, value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value))).map(Number);
+	if (roles.length) {
+		const regularRoles = roles.filter(id => id !== 0);
+		// The configured administrator can also have an ordinary role in the database.
+		conditions.push(or(
+			roles.includes(0) ? eq(user.email, c.env.admin) : undefined,
+			regularRoles.length ? and(ne(user.email, c.env.admin),
+				sql`${user.type} IN (SELECT value FROM json_each(${JSON.stringify(regularRoles)}))`) : undefined
+		));
+	}
+
+	const providers = filterValues(provider, value =>
+		['bound', 'unbound'].includes(value) || OAUTH_PROVIDERS.some(item => item.id === value));
+	const bound = providers.includes('bound');
+	const unbound = providers.includes('unbound');
+	if (providers.length && !(bound && unbound)) {
+		const names = providers.filter(value => value !== 'unbound');
+		const binding = where => orm(c).select({ one: sql`1` }).from(oauthBinding)
+			.where(and(eq(oauthBinding.userId, user.userId), where));
+		conditions.push(or(
+			unbound ? notExists(binding()) : undefined,
+			names.length ? exists(binding(bound ? undefined : inArray(oauthBinding.provider, names))) : undefined
+		));
+	}
+	return conditions;
+}
 
 const userService = {
 
@@ -34,29 +84,12 @@ const userService = {
 			throw new BizError(t('authExpired'), 401);
 		}
 
-		let [account, roleRow, permKeys] = await Promise.all([
-			accountService.selectByEmailIncludeDel(c, userRow.email),
-			roleService.selectById(c, userRow.type),
-			userRow.email === c.env.admin ? Promise.resolve(['*']) : permService.userPermKeys(c, userId)
-		]);
+		let account = await accountService.selectByEmailIncludeDel(c, userRow.email);
+		const roleRow = await roleService.selectById(c, userRow.type);
+		const permKeys = userRow.email === c.env.admin ? ['*'] : await permService.userPermKeys(c, userId);
 
-		// Auto-create primary account for users who don't have one (e.g. migrated users)
-		if (!account) {
-			try {
-				account = await orm(c).insert(accountEntity)
-					.values({
-						email: userRow.email,
-						userId: userRow.userId,
-						name: emailUtils.getName(userRow.email),
-						isDel: isDel.NORMAL,
-					})
-					.returning()
-					.get();
-			} catch (e) {
-				// Insert failed (duplicate etc.), try selecting again
-				account = await accountService.selectByEmailIncludeDel(c, userRow.email);
-			}
-		}
+		// A login address is not proof of a hosted mailbox. Never create one during login.
+		if (account && (account.userId !== userId || account.isDel !== isDel.NORMAL)) account = null;
 
 		const user = {};
 		user.userId = userRow.userId;
@@ -69,6 +102,7 @@ const userService = {
 		user.role = roleRow;
 		user.type = userRow.type;
 		user.lang = userRow.lang || '';
+		user.domainList = (await settingService.query(c)).domainList;
 
 		if (c.env.admin === userRow.email) {
 			user.role = constant.ADMIN_ROLE
@@ -87,11 +121,16 @@ const userService = {
 
 		const { password } = params;
 
-		if (typeof password !== 'string' || password.length < 6) {
-			throw new BizError(t('pwdMinLength'));
-		}
+		assertStrongPassword(password);
 		const { salt, hash } = await cryptoUtils.hashPassword(password);
 		await orm(c).update(user).set({ password: hash, salt: salt }).where(eq(user.userId, userId)).run();
+	},
+
+	async upgradePasswordHash(c, userRow, password) {
+		if (!userRow?.userId || !cryptoUtils.needsRehash(userRow.password)) return;
+		const { salt, hash } = await cryptoUtils.hashPassword(password);
+		await orm(c).update(user).set({ password: hash, salt }).where(and(eq(user.userId, userRow.userId), eq(user.password, userRow.password))).run();
+		return { password: hash, salt };
 	},
 
 	// 改密码后只保留当前会话，其他设备上的旧凭证全部失效
@@ -100,11 +139,14 @@ const userService = {
 		if (!userRow) {
 			throw new BizError(t('authExpired'), 401);
 		}
-		if (!await cryptoUtils.verifyPassword(params.oldPassword, userRow.salt, userRow.password)) {
+		await securityRateLimit.consume(c, 'pwd-change', String(userId), 8, 900);
+		if (!await cryptoUtils.verifyPassword(params?.oldPassword, userRow.salt, userRow.password)) {
 			throw new BizError(t('IncorrectPwd'));
 		}
-		await this.resetPassword(c, params, userId);
+		assertStrongPassword(params?.password);
 		await sessionService.revokeOthers(c, userId, userContext.getToken(c));
+		await this.resetPassword(c, params, userId);
+		await securityRateLimit.clear(c, 'pwd-change', String(userId));
 	},
 
 	selectByEmail(c, email) {
@@ -155,71 +197,53 @@ const userService = {
 	},
 
 	async delete(c, userId) {
+		await sessionService.revokeAll(c, userId);
 		await orm(c).update(user).set({ isDel: isDel.DELETE }).where(eq(user.userId, userId)).run();
-		await c.env.kv.delete(kvConst.AUTH_INFO + userId)
 	},
 
 	async physicsDelete(c, params) {
 		let { userIds } = params;
 		userIds = userIds.split(',').map(Number);
+		for (const userId of userIds) await sessionService.revokeAll(c, userId);
 		await accountService.physicsDeleteByUserIds(c, userIds);
 		await oauthService.deleteByUserIds(c, userIds);
-		await orm(c).delete(user).where(inArray(user.userId, userIds)).run();
+		await orm(c).delete(user).where(inList(user.userId, userIds)).run();
 	},
 
 	async list(c, params) {
 
-		let { num, size, email, timeSort, loginSort, status } = params;
+		let { num, size, email, timeSort, loginSort } = params;
+		await oauthBindingService.ensure(c);
 
-		size = Number(size);
-		num = Number(num);
+		size = Math.min(50, Math.max(1, Math.floor(Number(size) || 15)));
+		num = Math.max(1, Math.floor(Number(num) || 1));
 		timeSort = Number(timeSort);
 		loginSort = Number(loginSort);
-		params.isDel = Number(params.isDel);
 		if (size > 50) {
 			size = 50;
 		}
 
 		num = (num - 1) * size;
 
-		const conditions = [];
-
-		if (status > -1) {
-			conditions.push(eq(user.status, status));
-			conditions.push(eq(user.isDel, isDel.NORMAL));
-		}
-
+		const conditions = userFilterConditions(c, params);
 
 		if (email) {
-			// Search by primary email OR by any sub-account email they own
-			const accountMatches = await orm(c)
-				.select({ userId: accountEntity.userId })
-				.from(accountEntity)
-				.where(sql`${accountEntity.email} COLLATE NOCASE LIKE ${'%' + email + '%'}`)
-				.all();
-			const accountUserIds = [...new Set(accountMatches.map(a => a.userId))];
-			if (accountUserIds.length > 0) {
-				conditions.push(
-					sql`(${user.email} COLLATE NOCASE LIKE ${'%' + email + '%'} OR ${user.userId} IN (${sql.raw(accountUserIds.join(','))}))`
-				);
-			} else {
-				conditions.push(sql`${user.email} COLLATE NOCASE LIKE ${'%' + email + '%'}`);
-			}
+			const search = String(email).trim();
+			if (search.length > 512) throw new BizError(t('paramsError'));
+			const exactEmail = search.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(search);
+			const accountMatch = orm(c).select({ one: sql`1` }).from(accountEntity).where(and(
+				eq(accountEntity.userId, user.userId),
+				exactEmail ? sql`${accountEntity.email} COLLATE NOCASE = ${search}` : sql`instr(lower(${accountEntity.email}), lower(${search})) > 0`
+			));
+			conditions.push(or(
+				exactEmail ? sql`${user.email} COLLATE NOCASE = ${search}` : sql`instr(lower(${user.email}), lower(${search})) > 0`,
+				exists(accountMatch)
+			));
 		}
 
 
-		if (params.isDel) {
-			conditions.push(eq(user.isDel, params.isDel));
-		}
-
-
-		const query = orm(c).select({
-			...user,
-			username: oauth.username,
-			trustLevel: oauth.trustLevel,
-			avatar: oauth.avatar,
-			name: oauth.name
-		}).from(user).leftJoin(oauth, eq(oauth.userId, user.userId))
+		const { password: _password, salt: _salt, ...listColumns } = getTableColumns(user);
+		const query = orm(c).select(listColumns).from(user)
 			.where(and(...conditions));
 
 
@@ -240,6 +264,7 @@ const userService = {
 			.from(user)
 			.where(and(...conditions)).get();
 		const userIds = list.map(user => user.userId);
+		const bindings = await oauthBindingService.listByUserIds(c, userIds);
 
 		const types = [...new Set(list.map(user => user.type))];
 
@@ -264,6 +289,8 @@ const userService = {
 		for (const user of list) {
 
 			const userId = user.userId;
+			user.oauthBindings = OAUTH_PROVIDERS.flatMap(provider => bindings.filter(binding => binding.userId === userId && binding.provider === provider.id)
+				.map(({ provider, displayName, createTime }) => ({ provider, displayName, createTime })));
 
 			user.receiveEmailCount = receiveMap[userId] || 0;
 			user.sendEmailCount = sendMap[userId] || 0;
@@ -327,13 +354,17 @@ const userService = {
 	async setPwd(c, params) {
 
 		const { password, userId } = params;
+		assertStrongPassword(password);
+		await sessionService.revokeAll(c, userId);
 		await this.resetPassword(c, { password }, userId);
-		await c.env.kv.delete(KvConst.AUTH_INFO + userId);
 	},
 
 	async setStatus(c, params) {
 
 		const { status, userId } = params;
+		if (status === userConst.status.BAN) {
+			await sessionService.revokeAll(c, userId);
+		}
 
 		await orm(c)
 			.update(user)
@@ -341,24 +372,21 @@ const userService = {
 			.where(eq(user.userId, userId))
 			.run();
 
-		if (status === userConst.status.BAN) {
-			await c.env.kv.delete(KvConst.AUTH_INFO + userId);
-		}
 	},
 
 	async batchSetStatus(c, params) {
 		const { userIds, status } = params;
 		const ids = (typeof userIds === 'string' ? userIds.split(',') : userIds).map(Number);
-		await orm(c).update(user).set({ status }).where(inArray(user.userId, ids)).run();
 		if (status === userConst.status.BAN) {
-			await Promise.all(ids.map(uid => c.env.kv.delete(KvConst.AUTH_INFO + uid)));
+			for (const uid of ids) await sessionService.revokeAll(c, uid);
 		}
+		await orm(c).update(user).set({ status }).where(inList(user.userId, ids)).run();
 	},
 
 	async batchRestore(c, params) {
 		const { userIds } = params;
 		const ids = (typeof userIds === 'string' ? userIds.split(',') : userIds).map(Number);
-		await orm(c).update(user).set({ isDel: isDel.NORMAL, status: 0 }).where(inArray(user.userId, ids)).run();
+		await orm(c).update(user).set({ isDel: isDel.NORMAL, status: 0 }).where(inList(user.userId, ids)).run();
 	},
 
 	async setType(c, params) {
@@ -404,9 +432,7 @@ const userService = {
 			throw new BizError(t('notEmailDomain'));
 		}
 
-		if (password.length < 6) {
-			throw new BizError(t('pwdMinLength'));
-		}
+		assertStrongPassword(password);
 
 		const accountRow = await accountService.selectByEmailIncludeDel(c, email);
 
@@ -436,7 +462,7 @@ const userService = {
 	async resetDaySendCount(c) {
 		const roleList = await roleService.selectByIdsAndSendType(c, 'email:send', roleConst.sendType.DAY);
 		const roleIds = roleList.map(action => action.roleId);
-		await orm(c).update(user).set({ sendCount: 0 }).where(inArray(user.type, roleIds)).run();
+		await orm(c).update(user).set({ sendCount: 0 }).where(inList(user.type, roleIds)).run();
 	},
 
 	async resetSendCount(c, params) {
@@ -451,7 +477,7 @@ const userService = {
 			.where(eq(user.userId, userId))
 			.run();
 		const userRow = await this.selectById(c, userId);
-		await accountService.restoreByEmail(c, userRow.email);
+		await accountService.restoreByEmail(c, userRow.email, userId);
 
 		if (type) {
 			await emailService.restoreByUserId(c, userId);
@@ -460,13 +486,18 @@ const userService = {
 
 	},
 
-	listByRegKeyId(c, regKeyId) {
-		return orm(c)
+	listByRegKeyId(c, regKeyId, size, offset = 0) {
+		const query = orm(c)
 			.select({email: user.email,createTime: user.createTime})
 			.from(user)
 			.where(eq(user.regKeyId, regKeyId))
-			.orderBy(desc(user.userId))
-			.all();
+			.orderBy(desc(user.userId));
+		return size === undefined ? query.all() : query.limit(size).offset(offset).all();
+	},
+
+	async countByRegKeyId(c, regKeyId) {
+		const { total } = await orm(c).select({ total: count() }).from(user).where(eq(user.regKeyId, regKeyId)).get();
+		return total;
 	},
 
 	async autoBanInactiveUsers(c) {
