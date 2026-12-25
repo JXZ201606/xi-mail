@@ -1,11 +1,3 @@
-import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config';
-
-export default defineWorkersConfig({
-	test: {
-		poolOptions: {
-			workers: {
-				wrangler: { configPath: './wrangler.jsonc' },
-			},
-		},
-	},
-});
+// The unit suite includes real local workerd/D1 runtime tests via Miniflare.
+// This default config never contacts or deploys to Cloudflare.
+export { default } from './vitest.node.config.js';

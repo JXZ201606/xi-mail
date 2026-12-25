@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {createHmac} from 'node:crypto';
 const require=createRequire(resolve('node_modules/wrangler/package.json'));
-const {Miniflare}=require('miniflare'),{build}=require('esbuild');
+const {Miniflare,convertV4MiniflareOptions}=require('miniflare'),{build}=require('esbuild');
 let runtime;
 // Independent authenticator implementation; no OTPAuth generator shared with the service.
 function authenticator(uri,time=Date.now()) {
@@ -33,7 +33,7 @@ beforeAll(async()=>{
   `},bundle:true,write:false,format:'esm',platform:'browser',plugins:[{name:'isolate-account-fixture',setup(build){
     build.onLoad({filter:/[\\/]service[\\/](user-service|session-service)\.js$/},()=>({contents:'export default {};',loader:'js'}));
   }}]});
-  runtime=new Miniflare({modules:true,script:bundle.outputFiles[0].text,d1Databases:['db'],bindings:{two_factor_key:'runtime-private-two-factor-key-1234567890-abcdef'},outboundService:()=>{throw Error('Network disabled');}});
+  runtime=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,d1Databases:['db'],bindings:{two_factor_key:'runtime-private-two-factor-key-1234567890-abcdef'},outboundService:()=>{throw Error('Network disabled');}}));
 },20000);
 afterAll(async()=>runtime?.dispose());
 describe('TOTP across real Workers requests and local D1',()=>{
