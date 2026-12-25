@@ -4,27 +4,25 @@
 	"private": true,
 	"scripts": {
 		"dev": "wrangler dev --config wrangler-dev.toml",
-		"test": "wrangler deploy --config wrangler-test.toml",
+		"test": "vitest run --config vitest.node.config.js",
 		"deploy": "wrangler deploy",
 		"deploy:local": "wrangler deploy --config wrangler.local.toml",
-		"start": "wrangler dev"
+		"start": "wrangler dev",
+		"deploy:test": "wrangler deploy --config wrangler-test.toml"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-pool-workers": "^0.7.5",
-		"mailparser": "^3.9.4",
-		"vitest": "~3.0.7",
-		"wrangler": "^4.119.0"
+		"vitest": "^4.1.12",
+		"wrangler": "^4.177.0"
 	},
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.882.0",
-		"@cloudflare/vite-plugin": "1.6.0",
 		"dayjs": "^1.11.13",
-		"drizzle-orm": "^0.42.0",
-		"hono": "^4.7.5",
-		"htmlparser2": "^10.1.0",
-		"i18next": "^25.3.2",
+		"drizzle-orm": "^0.45.4",
+		"hono": "^4.13.26",
+		"htmlparser2": "^12.0.0",
+		"i18next": "^27.2.17",
 		"jose": "^6.2.15",
-		"linkedom": "^0.18.10",
+		"linkedom": "^0.18.15",
 		"otpauth": "^9.6.0",
 		"postal-mime": "^2.4.3",
 		"resend": "^6.4.1",
@@ -32,6 +30,9 @@
 		"uuid": "^11.1.0"
 	},
 	"overrides": {
-		"fast-xml-parser": "^5.10.1"
+		"fast-xml-parser": "^5.12.1",
+		"linkedom": {
+			"htmlparser2": "^12.0.0"
+		}
 	}
 }

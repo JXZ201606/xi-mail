@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 const require = createRequire(resolve('node_modules/wrangler/package.json'));
-const { Miniflare } = require('miniflare');
+const { Miniflare, convertV4MiniflareOptions } = require('miniflare');
 const { build } = require('esbuild');
 const webhook = 'https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-4000-8000-000000000000';
 const secret = 'local' + '-test-key';
@@ -22,13 +22,13 @@ beforeAll(async () => {
       }};` },
     bundle: true, write: false, format: 'esm', platform: 'browser',
   });
-  runtime = new Miniflare({ modules: true, script: bundle.outputFiles[0].text,
+  runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: bundle.outputFiles[0].text,
     outboundService: async request => {
       calls.push({ url: request.url, method: request.method, body: await request.json() });
       if (calls.length === 1) return Response.json({ code: 0 });
       return new Response(null, { status: 307, headers: { location: 'https://example.test/redirect' } });
     },
-  });
+  }));
 }, 15000);
 
 afterAll(async () => { await runtime?.dispose(); });

@@ -7,7 +7,7 @@
 
 ## 部署前检查（本次 PR 不执行部署）
 
-1. 确认 Cloudflare Workers Builds 的生产分支、预览分支、Build command、Deploy command；生产配置不得用于预览或测试。保留原 `mail-worker/wrangler.cloud.toml` 的绑定及域名；新版新增的根 `wrangler.toml`/`mail-worker/wrangler.toml` 是上游通用样例，不能直接替代现有生产绑定。不要使用 `npm test`（该脚本实际执行 `wrangler deploy`）。
+1. 确认 Cloudflare Workers Builds 的生产分支、预览分支、Build command、Deploy command；生产配置不得用于预览或测试。保留原 `mail-worker/wrangler.cloud.toml` 的存储绑定及实际生产域名 `mail.jxzhao.eu.cc`；新版新增的根 `wrangler.toml`/`mail-worker/wrangler.toml` 是上游通用样例，不能直接替代现有生产绑定。修复后的 `npm test` 只运行本地测试；`npm run deploy:test` 才是显式测试环境部署。
 2. 备份生产 Worker 版本、D1（含结构与数据）、KV（含设置和会话）、R2（附件和登录背景）；保存环境变量和 Secrets，不提交仓库。
 3. 在隔离的临时 Worker、独立 D1/KV/R2 上，从备份副本验证迁移。禁用真实收信路由、外部发件、通知以及自动清理。新版初始化需单独的强随机 `init_secret`，不能沿用 `jwt_secret`；保留旧 JWT Secret 以及存储绑定。不要在共享环境记录或传输初始化密钥。
 4. 验证现有账号、历史邮件及附件、登录与注册、背景上传/替换/删除、无 R2 自定义域名时加载背景、邮件收发、模板切换和移动端。上游 2FA 仅在准备好稳定的 `two_factor_key` 并备份后启用。
@@ -15,7 +15,15 @@
 
 ## 本地验证命令
 
-- `cd mail-view && pnpm install --frozen-lockfile && pnpm run build`
-- `cd mail-worker && npm ci && ./node_modules/.bin/vitest run --config vitest.node.config.js`
+- `cd mail-view && npx --yes pnpm@11.25.0 install --frozen-lockfile && npx --yes pnpm@11.25.0 run build`
+- `cd mail-worker && npm ci && npm test`
 
-上述构建和测试命令不部署 Worker；不要使用 `npm test`。
+上述构建和测试命令不会部署 Worker。
+
+## Cloudflare Workers Builds 修复
+
+- 根目录：`/mail-worker`。
+- 构建命令：`npx --yes pnpm@11.25.0 --prefix ../mail-view install --frozen-lockfile && npx --yes pnpm@11.25.0 --prefix ../mail-view run build`。固定 pnpm 版本，避免环境预设缺失及安装脚本交互。
+- 部署命令：`npx wrangler deploy --config wrangler.cloud.toml`。不要改成上游通用样例配置。
+- 前后端依赖及锁文件更新；审核生产/开发依赖，并运行本地测试、打包 dry-run。
+

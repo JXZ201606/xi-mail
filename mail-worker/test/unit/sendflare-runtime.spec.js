@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 const require = createRequire(resolve('node_modules/wrangler/package.json'));
-const { Miniflare } = require('miniflare');
+const { Miniflare, convertV4MiniflareOptions } = require('miniflare');
 const { build } = require('esbuild');
 let runtime, requests, replies;
 
@@ -20,14 +20,14 @@ beforeAll(async () => {
     },
     bundle: true, write: false, format: 'esm', platform: 'browser',
   });
-  runtime = new Miniflare({ modules: true, script: bundle.outputFiles[0].text,
+  runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: bundle.outputFiles[0].text,
     outboundService: request => {
       requests.push({url:request.url,method:request.method,authorization:request.headers.get('authorization')});
       const response = replies.shift();
       if (!response) throw new Error('Unexpected outbound request; network access disabled');
       return response;
     },
-  });
+  }));
 }, 15000);
 beforeEach(() => { requests = []; replies = []; });
 afterEach(() => { expect(replies).toHaveLength(0); });
