@@ -313,7 +313,7 @@ async function removeBackground() {
     color: var(--el-text-color-primary);
   }
 
-  > div:last-child {
+  > div:nth-child(2) {
     justify-content: flex-start;
     justify-self: start;
     width: fit-content;
@@ -783,11 +783,16 @@ async function removeBackground() {
 }
 
 .custom-background-editor {
+  grid-column: 2;
+  justify-self: start;
+  box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   width: 100%;
   max-width: 680px;
+  min-width: 0;
   padding: 14px 16px;
   border: 1px dashed var(--el-border-color);
   border-radius: 10px;
@@ -796,7 +801,7 @@ async function removeBackground() {
 
 .custom-background-copy {
   display: flex;
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
   flex-direction: column;
   gap: 3px;
@@ -807,14 +812,23 @@ async function removeBackground() {
 
 .custom-background-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
   flex-shrink: 0;
+
+  :deep(.el-button + .el-button) { margin-left: 0; }
 
   :deep(.el-button span) { gap: 5px; }
 }
 
 @media (max-width: 600px) {
   .custom-background-editor { align-items: stretch; flex-direction: column; }
+  .custom-background-copy { flex: 1 1 auto; }
   .custom-background-actions { width: 100%; }
   .custom-background-actions :deep(.el-button) { flex: 1; }
+}
+@media (max-width: 540px) {
+  .custom-background-editor { grid-column: 1; }
 }
 </style>
